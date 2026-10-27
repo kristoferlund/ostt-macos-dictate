@@ -20,7 +20,7 @@ enum Permission: CaseIterable, Identifiable {
         switch self {
         case .microphone: return "To hear you."
         case .accessibility: return "To notice the hold-to-talk key and paste into the focused app."
-        case .screenRecording: return "Optional: to send a screenshot of the window in the apps you choose."
+        case .screenRecording: return "To send a screenshot of the window in the apps you choose."
         }
     }
 

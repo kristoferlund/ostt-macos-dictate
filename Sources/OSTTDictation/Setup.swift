@@ -24,9 +24,11 @@ final class SetupWindow {
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "OSTT Dictation"
             window.isReleasedWhenClosed = false
-            window.contentViewController = NSHostingController(rootView: SetupView(model: model) { [weak window] in
+            let controller = NSHostingController(rootView: SetupView(model: model) { [weak window] in
                 window?.close()
             })
+            window.contentViewController = controller
+            window.setContentSize(controller.view.fittingSize)
             window.center()
             self.window = window
         }
@@ -253,7 +255,15 @@ struct SetupView: View {
             Row(done: false, title: "OSTT", detail: "Looking for OSTT…") { ProgressView().controlSize(.small) }
         case .missing:
             Row(done: false, title: "OSTT", detail: "The speech-to-text program dictation runs. Installed with Homebrew.") {
-                Button("Install…") { model.runInTerminal("brew tap kristoferlund/ostt && brew install ostt") }
+                Button("Install…") {
+                    model.runInTerminal("""
+                    if command -v brew >/dev/null; then
+                      brew tap kristoferlund/ostt && brew install ostt
+                    else
+                      echo 'OSTT is installed with Homebrew, which is not installed. Install it from https://brew.sh, then click Install… again.'
+                    fi
+                    """)
+                }
             }
         case .old(let version):
             Row(done: false, title: "OSTT", detail: "OSTT \(version) is installed; dictation needs \(Version.required) or later.") {
