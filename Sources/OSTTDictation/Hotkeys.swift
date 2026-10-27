@@ -13,6 +13,9 @@ final class Hotkeys {
     private let dictation: Dictation
     private let settings: Settings
     private var gesture = HoldGesture()
+    /// The hold key went down while dictation could not start. Only a
+    /// deliberate hold reports why: the key is also used for typing.
+    private var heldWhileUnready = false
     private var monitors: [Any] = []
     private var trusted = false
 
@@ -77,9 +80,24 @@ final class Hotkeys {
             command = nil
         }
         switch command {
-        case .start: dictation.start()
-        case .stop: dictation.stop()
-        case .cancel: dictation.cancel()
+        case .start:
+            if !dictation.canStart {
+                heldWhileUnready = true
+            } else if dictation.phase != .transcribing {
+                dictation.start()
+            }
+        case .stop:
+            if heldWhileUnready {
+                heldWhileUnready = false
+                // Fails, saying what is missing.
+                dictation.start()
+            } else {
+                dictation.stop()
+            }
+        case .cancel:
+            heldWhileUnready = false
+            // Only the recording this key started; never a transcription.
+            if dictation.phase == .recording { dictation.cancel() }
         case nil: break
         }
     }

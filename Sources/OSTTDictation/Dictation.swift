@@ -44,6 +44,11 @@ final class Dictation: ObservableObject {
                                                  attributes: [.posixPermissions: 0o700])
     }
 
+    /// Permissions and OSTT are in place, so start() can record.
+    var canStart: Bool {
+        Permission.microphone.granted && OsttClient.shared.executable != nil
+    }
+
     func toggle() {
         if phase == .recording { stop() } else { start() }
     }
@@ -126,7 +131,8 @@ final class Dictation: ObservableObject {
     private func makePlan(for app: NSRunningApplication?, session: UUID) async -> Plan? {
         let model = await OsttClient.shared.run(["model", "current"], timeout: 5)
         guard model.status == 0 else {
-            if session == self.session && phase == .recording {
+            // Recording, or already waiting for this plan to transcribe.
+            if session == self.session {
                 recorder?.stop()
                 recorder = nil
                 fail(osttErrorMessage(model.stderr, fallback: "No transcription model is selected. Run 'ostt model'."))
