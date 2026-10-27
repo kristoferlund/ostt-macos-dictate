@@ -19,9 +19,14 @@ app="$out/OSTT Dictation.app"
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-swift build --package-path "$root" -c release --arch arm64 --arch x86_64
-cp "$(swift build --package-path "$root" -c release --arch arm64 --arch x86_64 --show-bin-path)/OSTTDictation" \
-  "$app/Contents/MacOS/"
+# Multiple --arch flags select Xcode's build system, unavailable with the
+# command line tools alone, so each architecture is built on its own.
+binaries=()
+for arch in arm64 x86_64; do
+  swift build --package-path "$root" -c release --arch "$arch"
+  binaries+=("$(swift build --package-path "$root" -c release --arch "$arch" --show-bin-path)/OSTTDictation")
+done
+xcrun lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/OSTTDictation"
 sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/${GITHUB_RUN_NUMBER:-1}/" \
   "$root/Resources/Info.plist" >"$app/Contents/Info.plist"
 
