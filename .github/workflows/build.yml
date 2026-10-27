@@ -44,6 +44,7 @@ jobs:
           scripts/build-app.sh "$version"
           codesign -dv --verbose=2 "build/OSTT Dictation.app" 2>&1 | grep -E 'Identifier|Authority|Signature'
           codesign -d -r- "build/OSTT Dictation.app"
+          lipo -archs "build/OSTT Dictation.app/Contents/MacOS/OSTTDictation"
 
       # Opens the app as a first launch would and photographs the screen, to
       # see the setup window and the menu bar item.
