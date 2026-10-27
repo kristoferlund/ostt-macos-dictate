@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-opacity="0.35"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="#141416" filter="url(#shadow)"/>
+<rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+<rect x="270" y="434.0" width="44" height="156" rx="22" fill="#fff"/><rect x="380" y="365.0" width="44" height="294" rx="22" fill="#fff"/><rect x="490" y="309.5" width="44" height="405" rx="22" fill="#fff"/><rect x="600" y="365.0" width="44" height="294" rx="22" fill="#fff"/><rect x="710" y="434.0" width="44" height="156" rx="22" fill="#fff"/>
+</svg>

@@ -1,0 +1,352 @@
+import AppKit
+import DictateCore
+import SwiftUI
+
+/// The setup window: what dictation needs, each with a way to get it, ticked
+/// off as it is granted. It opens on first launch, and later whenever
+/// something required is missing.
+@MainActor
+final class SetupWindow {
+    private var window: NSWindow?
+    private let model: SetupModel
+
+    init(onChange: @escaping () -> Void) {
+        model = SetupModel(onChange: onChange)
+    }
+
+    var ready: Bool { model.ready }
+
+    func refresh() async { await model.refreshOstt() }
+
+    func show() {
+        if window == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "OSTT Dictation"
+            window.isReleasedWhenClosed = false
+            window.contentViewController = NSHostingController(rootView: SetupView(model: model) { [weak window] in
+                window?.close()
+            })
+            window.center()
+            self.window = window
+        }
+        model.start()
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+@MainActor
+final class SetupModel: ObservableObject {
+    enum OsttState: Equatable {
+        case checking, missing
+        case old(String)
+        case ready(String)
+    }
+
+    @Published var ostt: OsttState = .checking
+    @Published var model: String?
+    @Published var modelError: String?
+    @Published var permissions: [Permission: Bool] = [:]
+    @Published var actions: [ProcessAction] = []
+    @Published var agents: [Agent] = []
+    @Published var agentsError: String?
+    @Published var agent: String = ""
+    @Published var models: [String] = []
+    @Published var chosenModel: String = ""
+    @Published var adding = false
+    @Published var addResult: String?
+
+    private let onChange: () -> Void
+    private var timer: Timer?
+    private var tick = 0
+
+    init(onChange: @escaping () -> Void) {
+        self.onChange = onChange
+        readPermissions()
+    }
+
+    var ready: Bool {
+        if case .ready = ostt, model != nil {
+            return Permission.allCases.filter(\.required).allSatisfy { permissions[$0] == true }
+        }
+        return false
+    }
+
+    var missingActions: [String] {
+        ActionTemplate.ids.filter { id in !actions.contains { $0.id == id } }
+    }
+
+    var offeredAgents: [Agent] { agents.filter(\.offered) }
+
+    /// Re-checks while the window is open: permissions every second, OSTT,
+    /// which the user may be installing in Terminal, every few.
+    func start() {
+        timer?.invalidate()
+        Task { await refreshOstt() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.readPermissions()
+                self.tick += 1
+                if self.tick % 4 == 0 { Task { await self.refreshOstt() } }
+            }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func readPermissions() {
+        var current: [Permission: Bool] = [:]
+        for permission in Permission.allCases { current[permission] = permission.granted }
+        if current != permissions {
+            permissions = current
+            onChange()
+        }
+    }
+
+    func refreshOstt() async {
+        let client = OsttClient.shared
+        await client.prepare()
+        guard client.executable != nil, let version = await client.version() else {
+            set(.missing)
+            return
+        }
+        guard version >= Version.required else {
+            set(.old(version.description))
+            return
+        }
+        set(.ready(version.description))
+        let current = await client.run(["model", "current"], timeout: 5)
+        if current.status == 0 {
+            model = current.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            modelError = nil
+        } else {
+            model = nil
+            modelError = osttErrorMessage(current.stderr, fallback: "No transcription model is selected.")
+        }
+        actions = (try? await client.actions()) ?? []
+        if !missingActions.isEmpty && agents.isEmpty {
+            do {
+                agents = try await client.agents()
+                agentsError = nil
+                if agent.isEmpty, let first = offeredAgents.first { await choose(agent: first.id) }
+            } catch {
+                agentsError = error.localizedDescription
+            }
+        }
+        onChange()
+    }
+
+    private func set(_ state: OsttState) {
+        if ostt != state { ostt = state }
+        if case .ready = state { return }
+        model = nil
+    }
+
+    func choose(agent id: String) async {
+        agent = id
+        models = await OsttClient.shared.models(id)
+        chosenModel = models.first ?? ""
+    }
+
+    /// Adds the missing actions to ostt.toml for the chosen agent and model.
+    func addActions() async {
+        guard let agent = offeredAgents.first(where: { $0.id == agent }), let binary = agent.path else { return }
+        adding = true
+        defer { adding = false }
+        do {
+            try await ContextSetup.add(missingActions, agent: agent.id, model: chosenModel, binary: binary)
+            actions = (try? await OsttClient.shared.actions()) ?? actions
+            addResult = "Added. Choose the apps that use them from the microphone in the menu bar."
+        } catch {
+            addResult = error.localizedDescription
+        }
+    }
+
+    /// Runs `command` in a new Terminal window, for OSTT's own interactive
+    /// steps such as choosing a model.
+    func runInTerminal(_ command: String) {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("ostt-dictate-setup.command")
+        let text = "#!/bin/zsh -l\n\(command)\necho\necho 'Done. You can close this window.'\n"
+        do {
+            try text.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            NSWorkspace.shared.open(script)
+        } catch {
+            Notifier.send("Could not open Terminal", error.localizedDescription)
+        }
+    }
+}
+
+struct SetupView: View {
+    @ObservedObject var model: SetupModel
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Set up OSTT Dictation").font(.title2.weight(.semibold))
+                    Text("Hold a key, speak, and the text is pasted into the app you are using.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(spacing: 0) {
+                osttRow
+                Divider()
+                modelRow
+                ForEach(Permission.allCases) { permission in
+                    Divider()
+                    Row(done: model.permissions[permission] == true, optional: !permission.required,
+                        title: permission.title, detail: permission.purpose) {
+                        if model.permissions[permission] != true {
+                            Button("Allow…") { permission.request() }
+                        }
+                    }
+                }
+                if permissionNote {
+                    Text("After allowing Screen Recording, macOS may ask you to quit and reopen OSTT Dictation.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 34)
+                        .padding(.bottom, 8)
+                }
+                Divider()
+                actionsRow
+            }
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 8).fill(.primary.opacity(0.04)))
+
+            Spacer(minLength: 0)
+            HStack {
+                Text("OSTT Dictation keeps running in the menu bar.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Done") {
+                    model.stop()
+                    close()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!model.ready)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var permissionNote: Bool {
+        model.permissions[.screenRecording] != true
+    }
+
+    @ViewBuilder private var osttRow: some View {
+        switch model.ostt {
+        case .checking:
+            Row(done: false, title: "OSTT", detail: "Looking for OSTT…") { ProgressView().controlSize(.small) }
+        case .missing:
+            Row(done: false, title: "OSTT", detail: "The speech-to-text program dictation runs. Installed with Homebrew.") {
+                Button("Install…") { model.runInTerminal("brew tap kristoferlund/ostt && brew install ostt") }
+            }
+        case .old(let version):
+            Row(done: false, title: "OSTT", detail: "OSTT \(version) is installed; dictation needs \(Version.required) or later.") {
+                Button("Update…") { model.runInTerminal("brew update && brew upgrade ostt") }
+            }
+        case .ready(let version):
+            Row(done: true, title: "OSTT", detail: "OSTT \(version)") { EmptyView() }
+        }
+    }
+
+    @ViewBuilder private var modelRow: some View {
+        if case .ready = model.ostt {
+            Row(done: model.model != nil, title: "Transcription model",
+                detail: model.model ?? "Local models run offline on this Mac; cloud models need an API key.") {
+                Button(model.model == nil ? "Choose…" : "Change…") { model.runInTerminal("ostt model") }
+            }
+        } else {
+            Row(done: false, title: "Transcription model", detail: "Chosen after OSTT is installed.") { EmptyView() }
+        }
+    }
+
+    @ViewBuilder private var actionsRow: some View {
+        let missing = model.missingActions
+        if case .ready = model.ostt, model.model != nil {
+            Row(done: missing.isEmpty, optional: true, title: "Context-aware dictation",
+                detail: missing.isEmpty
+                    ? "Ghostwriter and Text cleanup are in ostt.toml. Choose the apps that use them from the menu bar."
+                    : "An AI agent you already use tidies up your words in the apps you choose (Text cleanup), or also carries out spoken instructions such as \"reply saying I can't make it\" (Ghostwriter).") {
+                EmptyView()
+            }
+            if !missing.isEmpty { agentForm }
+        } else {
+            Row(done: false, optional: true, title: "Context-aware dictation", detail: "Set up after OSTT and a model.") {
+                EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder private var agentForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let error = model.agentsError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            } else if model.offeredAgents.isEmpty {
+                Text("No agent is installed. Install and sign in to one, such as \(model.agents.filter { $0.error == nil && !$0.promptInArgs }.prefix(3).map(\.name).joined(separator: ", ")).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Agent", selection: Binding(get: { model.agent }, set: { id in Task { await model.choose(agent: id) } })) {
+                    ForEach(model.offeredAgents) { agent in
+                        Text(agent.images ? agent.name : "\(agent.name) (no screenshots)").tag(agent.id)
+                    }
+                }
+                if model.models.isEmpty {
+                    TextField("Model", text: $model.chosenModel, prompt: Text("Model name, as the agent takes it"))
+                } else {
+                    Picker("Model", selection: $model.chosenModel) {
+                        ForEach(model.models, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                HStack {
+                    if let result = model.addResult {
+                        Text(result).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Add to ostt.toml") { Task { await model.addActions() } }
+                        .disabled(model.adding || !ActionTemplate.isValidModel(model.chosenModel))
+                }
+            }
+        }
+        .padding(.leading, 34)
+        .padding(.bottom, 10)
+    }
+}
+
+private struct Row<Accessory: View>: View {
+    let done: Bool
+    var optional = false
+    let title: String
+    let detail: String
+    @ViewBuilder let accessory: () -> Accessory
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                .font(.title3)
+                .foregroundStyle(done ? Color.green : Color.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(optional ? "\(title) (optional)" : title).font(.body.weight(.medium))
+                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            accessory()
+        }
+        .padding(.vertical, 10)
+    }
+}

@@ -1,0 +1,411 @@
+import AppKit
+import Combine
+import DictateCore
+import SwiftUI
+
+/// The microphone in the menu bar. It shows the dictation's state; clicking it
+/// opens the card with the per-app settings and the keys.
+@MainActor
+final class MenuBar: NSObject {
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let popover = NSPopover()
+    private let card: CardModel
+
+    init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
+        card = CardModel(dictation: dictation, settings: settings, hotkeys: hotkeys, showSetup: showSetup)
+        super.init()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: CardView(model: card))
+        item.button?.target = self
+        item.button?.action = #selector(click)
+        show(dictation.phase)
+    }
+
+    func show(_ phase: Dictation.Phase) {
+        guard let button = item.button else { return }
+        let symbol: String
+        var tint: NSColor?
+        switch phase {
+        case .idle:
+            symbol = "mic"
+            button.toolTip = "OSTT Dictation"
+        case .recording:
+            symbol = "mic.fill"
+            tint = .systemRed
+            button.toolTip = "Recording"
+        case .transcribing:
+            symbol = "hourglass"
+            button.toolTip = "Transcribing"
+        case .failed(let message):
+            symbol = "mic.slash"
+            tint = .systemOrange
+            button.toolTip = message
+        }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.toolTip)
+        image?.isTemplate = tint == nil
+        button.image = image
+        button.contentTintColor = tint
+    }
+
+    @objc private func click() {
+        guard let button = item.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+            return
+        }
+        card.reload()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+}
+
+/// An app in the card: one that is running, or one with a setting.
+struct AppRow: Identifiable {
+    let id: String
+    let name: String
+    let icon: NSImage?
+}
+
+@MainActor
+final class CardModel: ObservableObject {
+    let dictation: Dictation
+    let settings: Settings
+    let hotkeys: Hotkeys
+    let showSetup: () -> Void
+
+    @Published var apps: [AppRow] = []
+    @Published var actions: [ProcessAction] = []
+    @Published var actionsError: String?
+    @Published var expanded: String?
+    @Published var actionsLoaded = false
+    private var forwarding: [AnyCancellable] = []
+
+    init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
+        self.dictation = dictation
+        self.settings = settings
+        self.hotkeys = hotkeys
+        self.showSetup = showSetup
+        // The card redraws when either changes.
+        forwarding = [
+            settings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
+            dictation.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
+        ]
+    }
+
+    var ready: Bool {
+        OsttClient.shared.executable != nil && Permission.allCases.filter(\.required).allSatisfy(\.granted)
+    }
+
+    var hasDictationActions: Bool {
+        ActionTemplate.ids.allSatisfy { id in actions.contains { $0.id == id } }
+    }
+
+    func reload() {
+        let running = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.bundleIdentifier != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier
+        }
+        var rows: [String: AppRow] = [:]
+        for app in running {
+            guard let id = app.bundleIdentifier else { continue }
+            rows[id] = AppRow(id: id, name: app.localizedName ?? id, icon: app.icon)
+        }
+        for id in settings.apps.keys where rows[id] == nil {
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            let name = url.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
+            rows[id] = AppRow(id: id, name: name, icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) })
+        }
+        // Apps with a setting first, then by name.
+        apps = rows.values.sorted {
+            let a = settings.apps[$0.id] != nil, b = settings.apps[$1.id] != nil
+            return a != b ? a : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+        Task {
+            do {
+                actions = try await OsttClient.shared.actions()
+                actionsError = nil
+            } catch {
+                actions = []
+                actionsError = error.localizedDescription
+            }
+            actionsLoaded = true
+        }
+    }
+
+    func setting(_ app: String) -> AppSetting? { settings.apps[app] }
+
+    func actionName(_ app: String) -> String {
+        guard let setting = settings.apps[app] else { return "Plain transcription" }
+        let name = actions.first { $0.id == setting.action }?.name ?? setting.action
+        return setting.screenshot ? "\(name), with screenshot" : name
+    }
+
+    func choose(_ action: String?, for app: String) {
+        if let action {
+            let screenshot = settings.apps[app]?.screenshot ?? false
+            settings.apps[app] = AppSetting(action: action, screenshot: screenshot)
+        } else {
+            settings.apps[app] = nil
+        }
+    }
+
+    func setScreenshot(_ on: Bool, for app: String) {
+        guard var setting = settings.apps[app] else { return }
+        setting.screenshot = on
+        settings.apps[app] = setting
+        if on && !Permission.screenRecording.granted { Permission.screenRecording.request() }
+    }
+}
+
+struct CardView: View {
+    @ObservedObject var model: CardModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            if !model.ready {
+                Button { model.showSetup() } label: {
+                    Label("Finish the setup to start dictating", systemImage: "exclamationmark.triangle.fill")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.orange)
+                .padding(12)
+                Divider()
+            }
+            appsSection
+            Divider()
+            KeysSection(settings: model.settings, hotkeys: model.hotkeys)
+                .padding(12)
+            Divider()
+            footer
+        }
+        .frame(width: 340)
+    }
+
+    private var header: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("OSTT Dictation").font(.headline)
+                Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            if model.dictation.phase == .recording || model.dictation.phase == .transcribing {
+                Button("Cancel") { model.dictation.cancel() }
+            }
+        }
+        .padding(12)
+    }
+
+    private var status: String {
+        switch model.dictation.phase {
+        case .idle:
+            let key = model.settings.holdKey
+            let shortcut = model.settings.toggleShortcut.map(KeyNames.describe)
+            if key != .off, let shortcut { return "Hold \(key.title) to talk, or press \(shortcut)." }
+            if key != .off { return "Hold \(key.title) to talk." }
+            if let shortcut { return "Press \(shortcut) to start and stop." }
+            return "Choose a key below to dictate with."
+        case .recording: return "Recording"
+        case .transcribing: return "Transcribing"
+        case .failed(let message): return message
+        }
+    }
+
+    private var appsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Apps").font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+            if let error = model.actionsError {
+                Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 12)
+            } else if model.actionsLoaded && !model.hasDictationActions {
+                Button("Add Ghostwriter and Text cleanup…") { model.showSetup() }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .padding(.horizontal, 12)
+            }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(model.apps) { app in AppRowView(model: model, app: app) }
+                }
+            }
+            .frame(maxHeight: 280)
+        }
+        .padding(.bottom, 6)
+    }
+
+    private var footer: some View {
+        HStack {
+            Toggle("Open at login", isOn: Binding(get: { model.settings.openAtLogin },
+                                                  set: { model.settings.openAtLogin = $0 }))
+                .toggleStyle(.checkbox)
+            Spacer()
+            Button("Setup…") { model.showSetup() }
+            Button("Quit") { NSApp.terminate(nil) }
+        }
+        .controlSize(.small)
+        .padding(12)
+    }
+}
+
+private struct AppRowView: View {
+    @ObservedObject var model: CardModel
+    let app: AppRow
+
+    private var expanded: Bool { model.expanded == app.id }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { model.expanded = expanded ? nil : app.id }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(nsImage: app.icon ?? NSImage()).resizable().frame(width: 20, height: 20)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(app.name).lineLimit(1)
+                        Text(model.actionName(app.id)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded { options.padding(.leading, 28) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(expanded ? Color.primary.opacity(0.05) : .clear)
+    }
+
+    private var options: some View {
+        let setting = model.setting(app.id)
+        let current = model.actions.first { $0.id == setting?.action }
+        return VStack(alignment: .leading, spacing: 4) {
+            Picker("", selection: Binding(get: { setting?.action ?? "" },
+                                          set: { model.choose($0.isEmpty ? nil : $0, for: app.id) })) {
+                Text("Plain transcription").tag("")
+                ForEach(model.actions) { action in
+                    Text(action.error == nil ? action.name : "\(action.name) (not usable)").tag(action.id)
+                }
+                // A setting for an action that is no longer in ostt.toml.
+                if let setting, current == nil {
+                    Text("\(setting.action) (missing)").tag(setting.action)
+                }
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+
+            if let setting, let current {
+                Toggle("Send a screenshot of the window", isOn: Binding(get: { setting.screenshot },
+                                                                       set: { model.setScreenshot($0, for: app.id) }))
+                    .toggleStyle(.checkbox)
+                    .disabled(!current.images)
+                if !current.images {
+                    Text("This action's agent takes no images.").font(.caption).foregroundStyle(.secondary)
+                } else if let description = current.description {
+                    Text(description).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.bottom, 4)
+    }
+}
+
+/// The hold-to-talk key and the start/stop shortcut.
+struct KeysSection: View {
+    @ObservedObject var settings: Settings
+    let hotkeys: Hotkeys
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+            GridRow {
+                Text("Hold to talk")
+                Picker("", selection: $settings.holdKey) {
+                    ForEach(HoldKey.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            GridRow {
+                Text("Start/stop")
+                ShortcutRecorder(shortcut: Binding(get: { settings.toggleShortcut }, set: {
+                    settings.toggleShortcut = $0
+                    hotkeys.registerShortcut()
+                }))
+            }
+            if settings.holdKey == .fn {
+                Text("Set Keyboard > Press 🌐 key to \"Do Nothing\" in System Settings, or Fn also opens the emoji picker.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .gridCellColumns(2)
+            }
+        }
+        .font(.callout)
+    }
+}
+
+/// Click, then press the shortcut. Esc stops recording one, Delete clears it.
+struct ShortcutRecorder: View {
+    @Binding var shortcut: Shortcut?
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(recording ? "Press a shortcut…" : shortcut.map(KeyNames.describe) ?? "Record shortcut") {
+                recording ? stop() : start()
+            }
+            if shortcut != nil && !recording {
+                Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Clear")
+            }
+        }
+        .onDisappear { stop() }
+    }
+
+    private func start() {
+        recording = true
+        CarbonHotkeys.shared.suspend(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            switch Int(event.keyCode) {
+            case kVK_Escape where flags.isEmpty:
+                stop()
+            case kVK_Delete where flags.isEmpty, kVK_ForwardDelete where flags.isEmpty:
+                shortcut = nil
+                stop()
+            default:
+                var modifiers: UInt32 = 0
+                if flags.contains(.command) { modifiers |= Shortcut.command }
+                if flags.contains(.option) { modifiers |= Shortcut.option }
+                if flags.contains(.control) { modifiers |= Shortcut.control }
+                if flags.contains(.shift) { modifiers |= Shortcut.shift }
+                // Without ⌘, ⌃ or ⌥ a shortcut would take a key used for typing.
+                guard modifiers & ~Shortcut.shift != 0 || KeyNames.isFunctionKey(event.keyCode) else {
+                    NSSound.beep()
+                    return nil
+                }
+                shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: modifiers)
+                stop()
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if recording {
+            recording = false
+            CarbonHotkeys.shared.suspend(false)
+        }
+    }
+}
