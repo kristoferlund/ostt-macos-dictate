@@ -2,15 +2,16 @@
 # Builds "OSTT Dictation.app" and a DMG to drag it from into Applications.
 # Runs on macOS with the Xcode command line tools.
 #
-#   scripts/build-app.sh <version> [<signing identity>]
+#   scripts/build-app.sh <version>
 #
-# Without an identity the app is signed ad hoc, and macOS asks for its
-# permissions again after every build.
+# With SIGNING_KEY and SIGNING_CERT naming PEM files, the app is signed with
+# that certificate by rcodesign, which must be on PATH. Signed with the same
+# certificate, a new build keeps the permissions macOS granted the last one.
+# Without them it is signed ad hoc, and macOS asks for them again.
 
 set -euo pipefail
 
-version=${1:?usage: build-app.sh <version> [<signing identity>]}
-identity=${2:--}
+version=${1:?usage: build-app.sh <version>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build"
 app="$out/OSTT Dictation.app"
@@ -32,7 +33,11 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
-codesign --force --sign "$identity" --identifier io.github.kristoferlund.ostt-dictate "$app"
+if [[ ${SIGNING_KEY:-} && ${SIGNING_CERT:-} ]]; then
+  rcodesign sign --pem-file "$SIGNING_KEY" --pem-file "$SIGNING_CERT" --timestamp-url none "$app"
+else
+  codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
 
 stage="$out/dmg"

@@ -63,11 +63,13 @@ The screenshot is of the app's frontmost window only, as a JPEG. It and the reco
 
 ## Build
 
-The app is a Swift package with no Xcode project. On macOS with the Xcode command line tools:
+The app is a Swift package with no Xcode project. The Xcode command line tools are enough (`xcode-select --install`); the full Xcode is not needed:
 
 ```bash
 swift test
 scripts/build-app.sh 0.1.0
 ```
 
-`build/` then holds `OSTT Dictation.app` and the DMG. GitHub Actions builds both on every push, and attaches the DMG to a release for each `v*` tag.
+`build/` then holds `OSTT Dictation.app` and the DMG. A local build is signed ad hoc, so macOS asks for its permissions again after each one.
+
+GitHub Actions builds both on every push, and attaches the DMG to a release for each `v*` tag. It signs the app with the self-signed certificate in the `SIGNING_KEY` and `SIGNING_CERT` secrets (PEM), using [rcodesign](https://github.com/indygreg/apple-platform-rs). Every build signed with that certificate meets the same designated requirement, so an update keeps the permissions macOS granted. Without the secrets, CI signs ad hoc too.
