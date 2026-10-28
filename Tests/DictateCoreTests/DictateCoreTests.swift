@@ -116,6 +116,39 @@ import Testing
         #expect(!ActionTemplate.isValidModel(""))
     }
 
+    // The setup shows which agent and model its actions use, read back from
+    // ostt.toml, so values with quotes and backslashes must survive.
+    @Test func actionsTheSetupWroteAreFoundWithTheirAgent() throws {
+        let block = try #require(ActionTemplate.fill("ghostwriter", tool: "opencode", model: "openai/gpt-5.5",
+                                                     binary: #"/Users/a "b"/c\d"#))
+        let config = "[model]\nid = \"x\"\n\n\(block)\n"
+        let written = try #require(ActionTemplate.written("ghostwriter", in: config))
+        #expect(written.tool == "opencode")
+        #expect(written.model == "openai/gpt-5.5")
+        #expect(written.binary == #"/Users/a "b"/c\d"#)
+        #expect(ActionTemplate.written("clean", in: config) == nil)
+    }
+
+    // Changing the agent rewrites only the setup's own actions, in place, and
+    // never an action the user has edited: their changes would be lost.
+    @Test func changingTheAgentReplacesOnlyUntouchedActions() throws {
+        let ghostwriter = try #require(ActionTemplate.fill("ghostwriter", tool: "claude-code", model: "haiku", binary: "/c"))
+        let clean = try #require(ActionTemplate.fill("clean", tool: "claude-code", model: "haiku", binary: "/c"))
+        let edited = clean.replacingOccurrences(of: "drop filler words", with: "keep filler words")
+        let config = "[model]\nid = \"x\"\n\n\(ghostwriter)\n\n# mine\n\n\(edited)\n"
+
+        let result = ActionTemplate.applying(["ghostwriter"], to: config, tool: "opencode", model: "o/m", binary: "/o")
+        #expect(ActionTemplate.written("ghostwriter", in: result)?.tool == "opencode")
+        #expect(result.hasPrefix("[model]\nid = \"x\"\n\n"))
+        #expect(result.hasSuffix("\n\n# mine\n\n\(edited)\n"))
+        #expect(ActionTemplate.written("clean", in: result) == nil)
+    }
+
+    @Test func missingActionsAreAppended() {
+        let result = ActionTemplate.applying(ActionTemplate.ids, to: "[model]\n", tool: "pi", model: "m", binary: "/p")
+        #expect(ActionTemplate.ids.allSatisfy { ActionTemplate.written($0, in: result)?.model == "m" })
+    }
+
     // The user's config is kept as written; the actions only follow it.
     @Test func appendingKeepsTheConfig() {
         let config = "[model]\nid = \"x\"" // no final newline

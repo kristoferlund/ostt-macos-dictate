@@ -63,10 +63,13 @@ final class OsttClient {
         return try JSONDecoder().decode([Agent].self, from: Data(result.stdout.utf8))
     }
 
-    /// The models OSTT can list for an agent; empty if it cannot.
-    func models(_ agent: String) async -> [String] {
-        let result = await run(["agent", "models", agent], timeout: 15)
-        guard result.status == 0 else { return [] }
+    /// The models OSTT lists for an agent; empty for one it cannot list.
+    func models(_ agent: String) async throws -> [String] {
+        // Longer than OSTT gives the agent, so its own error comes through.
+        let result = await run(["agent", "models", agent], timeout: 20)
+        guard result.status == 0 else {
+            throw Failure(osttErrorMessage(result.stderr, fallback: "OSTT could not list the agent's models."))
+        }
         return result.stdout.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
 

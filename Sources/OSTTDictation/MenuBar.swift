@@ -188,7 +188,7 @@ struct CardView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("OSTT Dictation").font(.headline)
-                Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
             if model.dictation.phase == .recording || model.dictation.phase == .transcribing {
@@ -215,15 +215,15 @@ struct CardView: View {
 
     private var appsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Apps").font(.subheadline.weight(.semibold))
+            Text("Apps").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
-                .padding(.top, 10)
+                .padding(.top, 12)
             if let error = model.actionsError {
-                Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 12)
+                Text(error).font(.subheadline).foregroundStyle(.red).padding(.horizontal, 12)
             } else if model.actionsLoaded && !model.hasDictationActions {
                 Button("Add Ghostwriter and Text cleanup…") { model.showSetup() }
                     .buttonStyle(.link)
-                    .font(.caption)
+                    .font(.subheadline)
                     .padding(.horizontal, 12)
             }
             ScrollView {
@@ -233,7 +233,7 @@ struct CardView: View {
             }
             .frame(maxHeight: 280)
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
     }
 
     private var footer: some View {
@@ -245,7 +245,6 @@ struct CardView: View {
             Button("Setup…") { model.showSetup() }
             Button("Quit") { NSApp.terminate(nil) }
         }
-        .controlSize(.small)
         .padding(12)
     }
 }
@@ -265,11 +264,11 @@ private struct AppRowView: View {
                     Image(nsImage: app.icon ?? NSImage()).resizable().frame(width: 20, height: 20)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(app.name).lineLimit(1)
-                        Text(model.actionName(app.id)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(model.actionName(app.id)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.caption)
+                        .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                         .foregroundStyle(.secondary)
                 }
@@ -308,9 +307,13 @@ private struct AppRowView: View {
                     .toggleStyle(.checkbox)
                     .disabled(!current.images)
                 if !current.images {
-                    Text("This action's agent takes no images.").font(.caption).foregroundStyle(.secondary)
+                    Text("This action's agent takes no images.").font(.subheadline).foregroundStyle(.secondary)
+                } else if setting.screenshot && !Permission.screenRecording.granted {
+                    Text("Allow Screen Recording in Setup, then quit and reopen OSTT Dictation.")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
                 } else if let description = current.description {
-                    Text(description).font(.caption).foregroundStyle(.secondary)
+                    Text(description).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }
@@ -331,37 +334,44 @@ struct KeysSection: View {
                     ForEach(HoldKey.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
-                .fixedSize()
+                .frame(width: Self.controlWidth)
             }
             GridRow {
                 Text("Start/stop")
                 ShortcutRecorder(shortcut: Binding(get: { settings.toggleShortcut }, set: {
                     settings.toggleShortcut = $0
                     hotkeys.registerShortcut()
-                }))
+                }), width: Self.controlWidth)
             }
             if settings.holdKey == .fn {
                 Text("Set Keyboard > Press 🌐 key to \"Do Nothing\" in System Settings, or Fn also opens the emoji picker.")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .gridCellColumns(2)
             }
         }
-        .font(.callout)
     }
+
+    /// Both keys' controls, so they line up.
+    static let controlWidth: CGFloat = 170
 }
 
 /// Click, then press the shortcut. Esc stops recording one, Delete clears it.
 struct ShortcutRecorder: View {
     @Binding var shortcut: Shortcut?
+    let width: CGFloat
     @State private var recording = false
     @State private var monitor: Any?
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button(recording ? "Press a shortcut…" : shortcut.map(KeyNames.describe) ?? "Record shortcut") {
+        HStack(spacing: 6) {
+            Button {
                 recording ? stop() : start()
+            } label: {
+                Text(recording ? "Press a shortcut…" : shortcut.map(KeyNames.describe) ?? "Record shortcut")
+                    .frame(maxWidth: .infinity)
             }
+            .frame(width: width)
             if shortcut != nil && !recording {
                 Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)

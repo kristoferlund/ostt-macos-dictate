@@ -55,9 +55,14 @@ final class SetupModel: ObservableObject {
     @Published var agentsError: String?
     @Published var agent: String = ""
     @Published var models: [String] = []
+    @Published var modelsLoading = false
+    @Published var modelsError: String?
     @Published var chosenModel: String = ""
-    @Published var adding = false
-    @Published var addResult: String?
+    /// The setup's actions in ostt.toml, as it wrote them, by id.
+    @Published var written: [String: ActionTemplate.Written] = [:]
+    @Published var editing = false
+    @Published var saving = false
+    @Published var saveResult: String?
 
     private let onChange: () -> Void
     private var timer: Timer?
@@ -80,6 +85,21 @@ final class SetupModel: ObservableObject {
     }
 
     var offeredAgents: [Agent] { agents.filter(\.offered) }
+
+    /// The actions the agent form writes: the missing ones, and the ones the
+    /// setup wrote before. Ones the user edited are left to them.
+    var managedActions: [String] {
+        ActionTemplate.ids.filter { missingActions.contains($0) || written[$0] != nil }
+    }
+
+    /// The agent and model the setup's actions run on.
+    var current: ActionTemplate.Written? {
+        ActionTemplate.ids.lazy.compactMap { self.written[$0] }.first
+    }
+
+    func agentName(_ id: String) -> String {
+        agents.first { $0.id == id }?.name ?? id
+    }
 
     /// Re-checks while the window is open: permissions every second, OSTT,
     /// which the user may be installing in Terminal, every few.
@@ -130,17 +150,27 @@ final class SetupModel: ObservableObject {
             model = nil
             modelError = osttErrorMessage(current.stderr, fallback: "No transcription model is selected.")
         }
-        actions = (try? await client.actions()) ?? []
-        if !missingActions.isEmpty && agents.isEmpty {
+        await readActions()
+        if agents.isEmpty {
             do {
                 agents = try await client.agents()
                 agentsError = nil
-                if agent.isEmpty, let first = offeredAgents.first { await choose(agent: first.id) }
+                if agent.isEmpty && !missingActions.isEmpty, let first = offeredAgents.first {
+                    await choose(agent: first.id)
+                }
             } catch {
                 agentsError = error.localizedDescription
             }
         }
         onChange()
+    }
+
+    private func readActions() async {
+        actions = (try? await OsttClient.shared.actions()) ?? []
+        let text = (try? String(contentsOf: ContextSetup.config, encoding: .utf8)) ?? ""
+        var found: [String: ActionTemplate.Written] = [:]
+        for id in ActionTemplate.ids { found[id] = ActionTemplate.written(id, in: text) }
+        if found != written { written = found }
     }
 
     private func set(_ state: OsttState) {
@@ -149,23 +179,55 @@ final class SetupModel: ObservableObject {
         model = nil
     }
 
-    func choose(agent id: String) async {
+    /// Picks the agent and lists its models, preferring `model`.
+    func choose(agent id: String, model: String? = nil) async {
         agent = id
-        models = await OsttClient.shared.models(id)
-        chosenModel = models.first ?? ""
+        models = []
+        modelsError = nil
+        chosenModel = model ?? ""
+        modelsLoading = true
+        defer { modelsLoading = false }
+        do {
+            let listed = try await OsttClient.shared.models(id)
+            // Another agent was picked meanwhile.
+            guard agent == id else { return }
+            models = listed
+        } catch {
+            guard agent == id else { return }
+            modelsError = error.localizedDescription
+        }
+        if !models.isEmpty && !models.contains(chosenModel) { chosenModel = models[0] }
     }
 
-    /// Adds the missing actions to ostt.toml for the chosen agent and model.
-    func addActions() async {
-        guard let agent = offeredAgents.first(where: { $0.id == agent }), let binary = agent.path else { return }
-        adding = true
-        defer { adding = false }
+    /// Opens the agent form on the agent and model the actions use now.
+    func edit() async {
+        editing = true
+        saveResult = nil
+        if let current {
+            await choose(agent: current.tool, model: current.model)
+        } else if let first = offeredAgents.first {
+            await choose(agent: first.id)
+        }
+    }
+
+    /// Writes the actions to ostt.toml for the chosen agent and model.
+    func save() async {
+        guard let agent = offeredAgents.first(where: { $0.id == agent }), let binary = agent.path else {
+            saveResult = "Choose an installed agent."
+            return
+        }
+        let adding = !missingActions.isEmpty
+        saving = true
+        defer { saving = false }
         do {
-            try await ContextSetup.add(missingActions, agent: agent.id, model: chosenModel, binary: binary)
-            actions = (try? await OsttClient.shared.actions()) ?? actions
-            addResult = "Added. Choose the apps that use them from the microphone in the menu bar."
+            try await ContextSetup.write(managedActions, agent: agent.id, model: chosenModel, binary: binary)
+            await readActions()
+            editing = false
+            saveResult = adding
+                ? "Added. Choose the apps that use them from the microphone in the menu bar."
+                : "Saved."
         } catch {
-            addResult = error.localizedDescription
+            saveResult = error.localizedDescription
         }
     }
 
@@ -288,18 +350,39 @@ struct SetupView: View {
     @ViewBuilder private var actionsRow: some View {
         let missing = model.missingActions
         if case .ready = model.ostt, model.model != nil {
-            Row(done: missing.isEmpty, optional: true, title: "Context-aware dictation",
-                detail: missing.isEmpty
-                    ? "Ghostwriter and Text cleanup are in ostt.toml. Choose the apps that use them from the menu bar."
-                    : "An AI agent you already use tidies up your words in the apps you choose (Text cleanup), or also carries out spoken instructions such as \"reply saying I can't make it\" (Ghostwriter).") {
-                EmptyView()
+            Row(done: missing.isEmpty, optional: true, title: "Context-aware dictation", detail: actionsDetail) {
+                if missing.isEmpty && !model.managedActions.isEmpty && !model.editing {
+                    Button("Change…") { Task { await model.edit() } }
+                }
             }
-            if !missing.isEmpty { agentForm }
+            if !missing.isEmpty || model.editing {
+                agentForm
+            } else if let result = model.saveResult {
+                Text(result)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 34)
+                    .padding(.bottom, 10)
+            }
         } else {
             Row(done: false, optional: true, title: "Context-aware dictation", detail: "Set up after OSTT and a model.") {
                 EmptyView()
             }
         }
+    }
+
+    private var actionsDetail: String {
+        guard model.missingActions.isEmpty else {
+            return "An AI agent you already use tidies up your words in the apps you choose (Text cleanup), or also carries out spoken instructions such as \"reply saying I can't make it\" (Ghostwriter)."
+        }
+        if let current = model.current {
+            let agent = model.agentName(current.tool)
+            if model.managedActions.count < ActionTemplate.ids.count {
+                return "Runs on \(agent) with \(current.model). An action you edited in ostt.toml keeps its own agent. Choose the apps from the menu bar."
+            }
+            return "Ghostwriter and Text cleanup run on \(agent) with \(current.model). Choose the apps that use them from the menu bar."
+        }
+        return "Ghostwriter and Text cleanup are in ostt.toml, where you edited them; change their agent and model there. Choose the apps that use them from the menu bar."
     }
 
     @ViewBuilder private var agentForm: some View {
@@ -316,20 +399,36 @@ struct SetupView: View {
                         Text(agent.images ? agent.name : "\(agent.name) (no screenshots)").tag(agent.id)
                     }
                 }
-                if model.models.isEmpty {
+                if model.modelsLoading {
+                    LabeledContent("Model") {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Listing \(model.agentName(model.agent))'s models…").foregroundStyle(.secondary)
+                        }
+                    }
+                } else if model.models.isEmpty {
                     TextField("Model", text: $model.chosenModel, prompt: Text("Model name, as the agent takes it"))
+                    if let error = model.modelsError {
+                        Text("Could not list the models: \(error)").font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
                     Picker("Model", selection: $model.chosenModel) {
                         ForEach(model.models, id: \.self) { Text($0).tag($0) }
                     }
                 }
                 HStack {
-                    if let result = model.addResult {
+                    if let result = model.saveResult {
                         Text(result).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Add to ostt.toml") { Task { await model.addActions() } }
-                        .disabled(model.adding || !ActionTemplate.isValidModel(model.chosenModel))
+                    if model.editing && model.missingActions.isEmpty {
+                        Button("Cancel") {
+                            model.editing = false
+                            model.saveResult = nil
+                        }
+                    }
+                    Button(model.missingActions.isEmpty ? "Save" : "Add to ostt.toml") { Task { await model.save() } }
+                        .disabled(model.saving || model.modelsLoading || !ActionTemplate.isValidModel(model.chosenModel))
                 }
             }
         }

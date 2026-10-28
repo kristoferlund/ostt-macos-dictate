@@ -7,7 +7,8 @@ enum Screenshot {
     /// window is captured, not what lies on top of it.
     static func captureFrontWindow(of pid: pid_t, to url: URL) async throws {
         guard CGPreflightScreenCaptureAccess() else {
-            throw Failure("OSTT Dictation is not allowed to record the screen.")
+            // macOS applies a Screen Recording grant when the app next starts.
+            throw Failure("OSTT Dictation is not allowed to record the screen. Allow it in Setup, then quit and reopen OSTT Dictation.")
         }
         guard let windowID = frontWindowID(of: pid) else { throw Failure("The app has no window on screen.") }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

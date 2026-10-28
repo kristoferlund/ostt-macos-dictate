@@ -126,8 +126,9 @@ final class Dictation: ObservableObject {
 
     /// Checks OSTT is ready, then picks the processing action for `app`, and
     /// takes its screenshot if it asks for one. Problems with the app's
-    /// setting are reported and fall back to plain transcription; a missing
-    /// model ends the dictation now rather than after speaking.
+    /// action are reported and fall back to plain transcription, and with
+    /// the screenshot to the action without one; a missing model ends the
+    /// dictation now rather than after speaking.
     private func makePlan(for app: NSRunningApplication?, session: UUID) async -> Plan? {
         let model = await OsttClient.shared.run(["model", "current"], timeout: 5)
         guard model.status == 0 else {
@@ -167,8 +168,8 @@ final class Dictation: ObservableObject {
             try await Screenshot.captureFrontWindow(of: app.processIdentifier, to: context)
             return Plan(action: action.id, attachment: context)
         } catch {
-            Notifier.send("Dictating without context", "Could not take a screenshot of \(name): \(error.localizedDescription)")
-            return Plan()
+            Notifier.send("Dictating without a screenshot", "Could not take a screenshot of \(name): \(error.localizedDescription)")
+            return Plan(action: action.id)
         }
     }
 

@@ -68,6 +68,47 @@ public enum ActionTemplate {
             .replacingOccurrences(of: "@BINARY@", with: basicString(binary))
     }
 
+    /// An action as the setup wrote it, found in a config.
+    public struct Written: Equatable {
+        public let range: Range<String.Index>
+        public let tool: String
+        public let model: String
+        public let binary: String
+    }
+
+    /// The action `id` in `config`, if it is exactly as the setup wrote it.
+    /// One the user has edited is not found, so the setup never replaces it.
+    public static func written(_ id: String, in config: String) -> Written? {
+        guard let template = templates[id] else { return nil }
+        var pattern = NSRegularExpression.escapedPattern(for: template)
+        for placeholder in ["@TOOL@", "@MODEL@", "@BINARY@"] {
+            pattern = pattern.replacingOccurrences(of: placeholder, with: #"((?:[^"\\\n]|\\.)*)"#)
+        }
+        let text = config as NSString
+        guard let regex = try? NSRegularExpression(pattern: "(?m)^" + pattern + "$"),
+              let match = regex.firstMatch(in: config, range: NSRange(location: 0, length: text.length)),
+              let range = Range(match.range, in: config) else { return nil }
+        let value = { (group: Int) in unescape(text.substring(with: match.range(at: group))) }
+        return Written(range: range, tool: value(1), model: value(2), binary: value(3))
+    }
+
+    /// `config` with the actions `ids` for `tool`, `model` and `binary`: the
+    /// ones the setup wrote before are replaced where they are, the others
+    /// appended.
+    public static func applying(_ ids: [String], to config: String, tool: String, model: String, binary: String) -> String {
+        var text = config
+        var appended: [String] = []
+        for id in ids {
+            guard let block = fill(id, tool: tool, model: model, binary: binary) else { continue }
+            if let written = written(id, in: text) {
+                text.replaceSubrange(written.range, with: block)
+            } else {
+                appended.append(block)
+            }
+        }
+        return appended.isEmpty ? text : appending(appended, to: text)
+    }
+
     /// `config` with `blocks` appended, each after a blank line.
     public static func appending(_ blocks: [String], to config: String) -> String {
         var text = config
@@ -77,6 +118,21 @@ public enum ActionTemplate {
             text += block + "\n"
         }
         return text
+    }
+
+    /// The value of a TOML basic string's contents.
+    static func unescape(_ contents: String) -> String {
+        var value = ""
+        var escaped = false
+        for character in contents {
+            if escaped || character != "\\" {
+                value.append(character)
+                escaped = false
+            } else {
+                escaped = true
+            }
+        }
+        return value
     }
 
     /// The contents of a TOML basic string: \ and " escaped.

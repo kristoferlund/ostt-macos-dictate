@@ -24,7 +24,7 @@ On first launch a window lists what dictation needs, and ticks each off as it is
 | Microphone | To hear you. |
 | Accessibility | To notice the hold-to-talk key and paste into the focused app. |
 | Screen Recording (optional) | To send a screenshot of the window in the apps you choose. |
-| Context-aware dictation (optional) | Adds the Ghostwriter and Text cleanup actions to `~/.config/ostt/ostt.toml`, for the agent and model you pick. |
+| Context-aware dictation (optional) | Adds the Ghostwriter and Text cleanup actions to `~/.config/ostt/ostt.toml`, for the agent and model you pick. **Change…** switches them to another agent or model later; an action you have edited in `ostt.toml` is left as it is. |
 
 **Allow…** shows macOS's own prompt, or opens the right pane of System Settings. The window opens again whenever something required is missing, and from **Setup…** in the menu bar card.
 
@@ -57,7 +57,7 @@ Settings are kept in the app's user defaults (`defaults read io.github.kristofer
 
 Dictation in an app with an action runs `ostt transcribe <recording> --process <action>`, plus `--attach <screenshot>` when the screenshot is on. The agent runs with its tools switched off, so text on screen cannot make it run commands or touch files. The setup offers only agents that read your words from stdin, where other users on the Mac cannot see them. [Agents](https://ostt.ai/reference/agents) describes how each one runs.
 
-If the agent fails, OSTT pastes your words as it heard them, and a notification says why and how to process them again. If an app's action is missing or the screenshot fails, that dictation falls back to plain transcription, also with a notification.
+If the agent fails, OSTT pastes your words as it heard them, and a notification says why and how to process them again. If an app's action is missing, that dictation falls back to plain transcription; if the screenshot fails, the action runs without it. Both come with a notification. macOS applies a Screen Recording permission when the app next starts, so quit and reopen OSTT Dictation after allowing it.
 
 The screenshot is of the app's frontmost window only, as a JPEG. It and the recording are kept in the per-user temporary folder until the dictation finishes.
 
