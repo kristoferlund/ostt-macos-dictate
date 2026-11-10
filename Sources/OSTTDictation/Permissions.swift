@@ -34,8 +34,10 @@ enum Permission: CaseIterable, Identifiable {
         }
     }
 
-    /// Asks macOS: the system prompt where there is one, which also lists the
-    /// app in System Settings, then the settings pane.
+    @MainActor private static var prompted: Set<Permission> = []
+
+    /// Asks macOS: the first time, its own prompt, which also lists the app in
+    /// System Settings and offers to open it; after that, the settings pane.
     @MainActor
     func request() {
         switch self {
@@ -45,10 +47,16 @@ enum Permission: CaseIterable, Identifiable {
                 return
             }
         case .accessibility:
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            if AXIsProcessTrustedWithOptions(options) { return }
+            if Self.prompted.insert(self).inserted {
+                let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                _ = AXIsProcessTrustedWithOptions(options)
+                return
+            }
         case .screenRecording:
-            if CGRequestScreenCaptureAccess() { return }
+            if Self.prompted.insert(self).inserted {
+                _ = CGRequestScreenCaptureAccess()
+                return
+            }
         }
         openSettings()
     }
