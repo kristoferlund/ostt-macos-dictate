@@ -10,8 +10,9 @@ case "$arch" in arm64|x86_64) ;; *) echo "Unsupported architecture: $arch" >&2; 
 mkdir -p "$build_dir"
 source_dir=$(cd "$source_dir" && pwd)
 cd "$build_dir"
-"$source_dir/configure" \
+if ! "$source_dir/configure" \
   --cc="$(xcrun --find clang)" --arch="$arch" --target-os=darwin --enable-cross-compile \
+  --sysroot="$(xcrun --sdk macosx --show-sdk-path)" \
   --extra-cflags="-arch $arch -mmacosx-version-min=15.0" \
   --extra-ldflags="-arch $arch -mmacosx-version-min=15.0" \
   --disable-autodetect --disable-network --disable-shared --enable-static \
@@ -20,5 +21,8 @@ cd "$build_dir"
   --enable-protocol=file,pipe --enable-demuxer=wav \
   --enable-decoder=pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le \
   --enable-encoder=pcm_s16le --enable-muxer=pcm_s16le,wav \
-  --enable-filter=aresample,aformat,anull
+  --enable-filter=aresample,aformat,anull; then
+  cat ffbuild/config.log >&2
+  exit 1
+fi
 make -j "$(sysctl -n hw.ncpu)"
