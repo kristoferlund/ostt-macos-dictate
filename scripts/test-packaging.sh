@@ -10,8 +10,11 @@ app="$temporary/Test App.app"
 cat > "$temporary/tools/xcrun" <<'EOF'
 #!/bin/bash
 set -euo pipefail
+if [[ $1 == lipo && ${3:-} == -verify_arch ]]; then
+  [[ $# == 5 && $4 == arm64 && $5 == x86_64 ]] || exit 1
+  exit "${FAKE_ARCH_EXIT:-0}"
+fi
 case "$1 $2" in
-  'lipo -verify_arch') exit "${FAKE_ARCH_EXIT:-0}" ;;
   'lipo -create') cp "$3" "${@: -1}" ;;
   'notarytool submit')
     printf '{"id":"submission","status":"%s"}\n' "${FAKE_NOTARY_STATUS:-Accepted}"

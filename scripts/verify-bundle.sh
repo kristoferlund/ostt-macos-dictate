@@ -5,7 +5,7 @@ app=${1:?usage: verify-bundle.sh <app>}
 for relative in MacOS/OSTTDictation Helpers/ostt Helpers/ffmpeg; do
   binary="$app/Contents/$relative"
   [[ -x "$binary" ]] || { echo "Missing executable: $binary" >&2; exit 1; }
-  xcrun lipo -verify_arch arm64 x86_64 "$binary"
+  xcrun lipo "$binary" -verify_arch arm64 x86_64
   otool -L "$binary" | awk '
     /^[[:space:]]/ && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\/Library\// {
       print "Non-system dependency: " $1 > "/dev/stderr"; bad = 1
