@@ -43,6 +43,7 @@ final class SetupModel: ObservableObject {
     enum OsttState: Equatable {
         case checking, missing
         case old(String)
+        case broken(String)
         case ready(String)
     }
 
@@ -133,8 +134,13 @@ final class SetupModel: ObservableObject {
     func refreshOstt() async {
         let client = OsttClient.shared
         await client.prepare()
-        guard client.executable != nil, let version = await client.version() else {
+        guard client.executable != nil else {
             set(.missing)
+            return
+        }
+        let result = await client.run(["--version"], timeout: 5)
+        guard result.status == 0, let version = Version(result.stdout) else {
+            set(.broken(osttErrorMessage(result.stderr, fallback: "The transcription engine could not start.")))
             return
         }
         guard version >= Version.required else {
@@ -235,7 +241,8 @@ final class SetupModel: ObservableObject {
     /// steps such as choosing a model.
     func runInTerminal(_ command: String) {
         let script = FileManager.default.temporaryDirectory.appendingPathComponent("ostt-dictate-setup.command")
-        let text = "#!/bin/zsh -l\n\(command)\necho\necho 'Done. You can close this window.'\n"
+        let path = Runtime.shellQuote(OsttClient.shared.environment["PATH"] ?? "/usr/bin:/bin")
+        let text = "#!/bin/zsh -l\nexport PATH=\(path)\n\(command)\nsetup_status=$?\necho\nif [ $setup_status -eq 0 ]; then\n  echo 'Done. You can close this window.'\nelse\n  echo 'Setup failed. Review the error above and try again.'\nfi\n"
         do {
             try text.write(to: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
@@ -316,23 +323,33 @@ struct SetupView: View {
         case .checking:
             Row(done: false, title: "OSTT", detail: "Looking for OSTT…") { ProgressView().controlSize(.small) }
         case .missing:
-            Row(done: false, title: "OSTT", detail: "The speech-to-text program dictation runs. Installed with Homebrew.") {
-                Button("Install…") {
-                    model.runInTerminal("""
-                    if command -v brew >/dev/null; then
-                      brew tap kristoferlund/ostt && brew install ostt
-                    else
-                      echo 'OSTT is installed with Homebrew, which is not installed. Install it from https://brew.sh, then click Install… again.'
-                    fi
-                    """)
+            if OsttClient.shared.isBundled {
+                Row(done: false, title: "Transcription engine", detail: "The app is incomplete. Download OSTT Dictation again and replace the copy in Applications.") { EmptyView() }
+            } else {
+                Row(done: false, title: "OSTT", detail: "The speech-to-text program dictation runs. Installed with Homebrew.") {
+                    Button("Install…") {
+                        model.runInTerminal("""
+                        if command -v brew >/dev/null; then
+                          brew tap kristoferlund/ostt && brew install ostt
+                        else
+                          echo 'OSTT is installed with Homebrew, which is not installed. Install it from https://brew.sh, then click Install… again.'
+                        fi
+                        """)
+                    }
                 }
             }
         case .old(let version):
-            Row(done: false, title: "OSTT", detail: "OSTT \(version) is installed; dictation needs \(Version.required) or later.") {
-                Button("Update…") { model.runInTerminal("brew update && brew upgrade ostt") }
+            if OsttClient.shared.isBundled {
+                Row(done: false, title: "Transcription engine", detail: "This app includes OSTT \(version), but needs \(Version.required) or later. Download a newer OSTT Dictation app.") { EmptyView() }
+            } else {
+                Row(done: false, title: "OSTT", detail: "OSTT \(version) is installed; dictation needs \(Version.required) or later.") {
+                    Button("Update…") { model.runInTerminal("brew update && brew upgrade ostt") }
+                }
             }
+        case .broken(let message):
+            Row(done: false, title: "Transcription engine", detail: message) { EmptyView() }
         case .ready(let version):
-            Row(done: true, title: "OSTT", detail: "OSTT \(version)") { EmptyView() }
+            Row(done: true, title: "OSTT", detail: OsttClient.shared.isBundled ? "Included with this app · \(version)" : "OSTT \(version)") { EmptyView() }
         }
     }
 
@@ -340,7 +357,11 @@ struct SetupView: View {
         if case .ready = model.ostt {
             Row(done: model.model != nil, title: "Transcription model",
                 detail: model.model ?? "Local models run offline on this Mac; cloud models need an API key.") {
-                Button(model.model == nil ? "Choose…" : "Change…") { model.runInTerminal("ostt model") }
+                Button(model.model == nil ? "Choose…" : "Change…") {
+                    if let executable = OsttClient.shared.executable {
+                        model.runInTerminal(Runtime.shellQuote(executable) + " model")
+                    }
+                }
             }
         } else {
             Row(done: false, title: "Transcription model", detail: "Chosen after OSTT is installed.") { EmptyView() }

@@ -4,10 +4,8 @@
 #
 #   scripts/build-app.sh <version>
 #
-# With SIGNING_KEY and SIGNING_CERT naming PEM files, the app is signed with
-# that certificate by rcodesign, which must be on PATH. Signed with the same
-# certificate, a new build keeps the permissions macOS granted the last one.
-# Without them it is signed ad hoc, and macOS asks for them again.
+# Developer ID signing + NOTARIZE=1 enables Apple notarization when available.
+# The existing self-signed PEM certificate remains usable for development.
 
 set -euo pipefail
 
@@ -15,9 +13,19 @@ version=${1:?usage: build-app.sh <version>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build"
 app="$out/OSTT Dictation.app"
+export MACOSX_DEPLOYMENT_TARGET=15.0
+
+if [[ ${NOTARIZE:-0} == 1 ]]; then
+  : "${DEVELOPER_ID_APPLICATION:?Notarization requires a Developer ID Application identity}"
+  : "${NOTARY_KEYCHAIN_PROFILE:?Notarization requires a notarytool keychain profile}"
+fi
+
+bash "$root/scripts/prepare-runtime.sh"
 
 rm -rf "$out"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
+cp "$root/.runtime/bin/ostt" "$root/.runtime/bin/ffmpeg" "$app/Contents/Helpers/"
+cp -R "$root/.runtime/ThirdParty" "$app/Contents/Resources/"
 
 # Multiple --arch flags select Xcode's build system, unavailable with the
 # command line tools alone, so each architecture is built on its own.
@@ -38,16 +46,43 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
-if [[ ${SIGNING_KEY:-} && ${SIGNING_CERT:-} ]]; then
+if [[ ${DEVELOPER_ID_APPLICATION:-} ]]; then
+  # Sign nested code first; --deep is not a substitute for signing each helper.
+  for binary in "$app/Contents/Helpers/ostt" "$app/Contents/Helpers/ffmpeg"; do
+    codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$binary"
+  done
+  codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$app"
+elif [[ ${SIGNING_KEY:-} && ${SIGNING_CERT:-} ]]; then
   rcodesign sign --pem-file "$SIGNING_KEY" --pem-file "$SIGNING_CERT" --timestamp-url none "$app"
 else
+  codesign --force --sign - "$app/Contents/Helpers/ostt"
+  codesign --force --sign - "$app/Contents/Helpers/ffmpeg"
   codesign --force --sign - "$app"
 fi
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
+bash "$root/scripts/verify-bundle.sh" "$app"
+
+if [[ ${NOTARIZE:-0} == 1 ]]; then
+  ditto -c -k --keepParent "$app" "$out/notarization.zip"
+  bash "$root/scripts/notarize.sh" "$out/notarization.zip"
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute --verbose=2 "$app"
+fi
 
 stage="$out/dmg"
 mkdir -p "$stage"
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname "OSTT Dictation" -srcfolder "$stage" -format UDZO -ov "$out/OSTT-Dictation-$version.dmg" >/dev/null
-echo "$out/OSTT-Dictation-$version.dmg"
+dmg="$out/OSTT-Dictation-$version.dmg"
+hdiutil create -volname "OSTT Dictation" -srcfolder "$stage" -format UDZO -ov "$dmg" >/dev/null
+if [[ ${DEVELOPER_ID_APPLICATION:-} ]]; then
+  codesign --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$dmg"
+fi
+if [[ ${NOTARIZE:-0} == 1 ]]; then
+  bash "$root/scripts/notarize.sh" "$dmg"
+  xcrun stapler staple "$dmg"
+  xcrun stapler validate "$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+fi
+echo "$dmg"

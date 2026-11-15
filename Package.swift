@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "OSTTDictation",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     targets: [
         // What can be decided without macOS UI: parsing OSTT's output, the
         // hold-to-talk gesture, the processing action templates.

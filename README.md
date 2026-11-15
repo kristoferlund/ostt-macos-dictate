@@ -6,12 +6,14 @@ It is the macOS counterpart of the [OSTT dictation plugin for Omarchy](https://g
 
 ## Requirements
 
-- macOS 14 or later.
-- [OSTT](https://ostt.ai/guide/installation) 0.0.32 or later, from Homebrew (`brew tap kristoferlund/ostt && brew install ostt`). The setup window offers to install it.
+- macOS 15 or later, on Apple Silicon or Intel.
+- The app includes [OSTT](https://ostt.ai) and its audio converter. No Homebrew, developer tools, or separate CLI installation is needed.
 
 ## Install
 
-Open the DMG and drag **OSTT Dictation** into Applications, then open it from there. The build is not notarized by Apple, so the first time macOS refuses to open it: go to **System Settings > Privacy & Security** and click **Open Anyway**. A DMG downloaded with `gh` (`gh release download --repo kristoferlund/ostt-macos-dictate`) is not quarantined and opens directly.
+Open the DMG and drag **OSTT Dictation** into Applications, then open it from there. Grant microphone and Accessibility permissions and choose a transcription model. The engine is already included.
+
+CI produces a test DMG **without Apple Developer credentials**, including for tagged prereleases. Download it from the workflow's **OSTT-Dictation** artifact, or from the tagged prerelease. Without Apple credentials it uses the existing self-signed identity when available, otherwise ad-hoc signing, and is **not notarized**. If macOS blocks the first launch, go to **System Settings > Privacy & Security > Open Anyway**. These builds are for testing, not friction-free public onboarding yet.
 
 ## Setup
 
@@ -19,8 +21,8 @@ On first launch a window lists what dictation needs, and ticks each off as it is
 
 | Item | Why |
 | --- | --- |
-| OSTT | The speech-to-text program dictation runs. **Install…** runs Homebrew in Terminal. |
-| Transcription model | **Choose…** runs `ostt model` in Terminal. |
+| OSTT | The transcription engine included with the app. Update the app to update it. |
+| Transcription model | **Choose…** opens the bundled model picker in Terminal. This remaining terminal handoff will be replaced by the Rune onboarding UI. |
 | Microphone | To hear you. |
 | Accessibility | To notice the hold-to-talk key and paste into the focused app. |
 | Screen Recording (optional) | To send a screenshot of the window in the apps you choose. |
@@ -70,6 +72,38 @@ swift test
 scripts/build-app.sh 0.1.0
 ```
 
-`build/` then holds `OSTT Dictation.app` and the DMG. A local build is signed ad hoc, so macOS asks for its permissions again after each one.
+The build downloads checksum-pinned OSTT binaries for both architectures and compiles a small, LGPL FFmpeg audio converter on the **build machine**, not the user's Mac. The first build requires internet access and takes longer. Pins are in `scripts/runtime-versions.env`; caches are in `.runtime/`. The converter handles dictation WAV/PCM, not arbitrary media files or MP3 encoding. Its corresponding source, license, and exact build recipe are included under the app's `Contents/Resources/ThirdParty/FFmpeg/`.
 
-GitHub Actions builds both on every push, and attaches the DMG to a release for each `v*` tag. It signs the app with the self-signed certificate in the `SIGNING_KEY` and `SIGNING_CERT` secrets (PEM), using [rcodesign](https://github.com/indygreg/apple-platform-rs). Every build signed with that certificate meets the same designated requirement, so an update keeps the permissions macOS granted. Without the secrets, CI signs ad hoc too.
+`build/` then holds `OSTT Dictation.app` and the DMG. The build rejects missing architectures, non-system dynamic libraries, and deployment targets newer than macOS 15.0, and tests WAV-to-PCM conversion with no Homebrew on PATH. CI also runs the bundled tools natively on Intel. A clean-Mac microphone/paste test is still needed before shipping.
+
+Local builds without a certificate are signed ad hoc, so macOS asks for permissions again after each one. Existing `SIGNING_KEY` and `SIGNING_CERT` PEM files still enable the self-signed development identity via `rcodesign`; that is **not** Apple Developer ID signing or notarization.
+
+### Developer ID signing and notarization
+
+This is optional for test builds. To enable notarization later, an active Apple Developer Program membership is required. Create/export a **Developer ID Application** certificate and private key as a password-protected `.p12`, then add these repository Actions secrets:
+
+| Secret | Value |
+| --- | --- |
+| `DEVELOPER_ID_CERTIFICATE_P12` | Base64-encoded `.p12` containing the certificate and private key |
+| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | Password protecting the `.p12` |
+| `APPLE_ID` | Apple account email for notarization |
+| `APPLE_TEAM_ID` | Developer team ID |
+| `APPLE_APP_PASSWORD` | App-specific password for that Apple account |
+
+When configured, CI imports these into a temporary keychain, signs the helpers and app with hardened runtime and a secure timestamp, notarizes and staples the app, then signs, notarizes and staples the DMG. Signing credentials are removed after the build. Pull requests never import signing credentials. Missing credentials do not block CI or tagged prereleases; release notes explicitly identify unnotarized test builds. If configured signing/notarization fails, CI still fails rather than silently downgrading the build.
+
+Switching from the old self-signed identity to Developer ID may require granting permissions once again.
+
+To use a certificate already installed on a developer Mac:
+
+```bash
+xcrun notarytool store-credentials ostt-notary --apple-id you@example.com --team-id TEAMID
+DEVELOPER_ID_APPLICATION='Developer ID Application: Your Name (TEAMID)' \
+  NOTARY_KEYCHAIN_PROFILE=ostt-notary NOTARIZE=1 scripts/build-app.sh 0.1.0
+```
+
+### UI direction
+
+New onboarding/settings UI will use [Rune](https://github.com/anomalyco/rune), not additional SwiftUI screens. Rune is a pre-release Rust framework; pin a reviewed `dev` revision when integrating it. Keep the working native recording, hotkey, paste, and permission behavior during the migration. The existing SwiftUI screens remain in place until that integration is implemented and tested; this packaging change does not yet replace the model picker or add a dictation test screen.
+
+GitHub Actions builds on every push and publishes a prerelease DMG for each `v*` tag only after both Apple Silicon and Intel runtime checks pass.

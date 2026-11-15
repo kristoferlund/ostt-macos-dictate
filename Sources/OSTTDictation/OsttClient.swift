@@ -1,9 +1,7 @@
 import DictateCore
 import Foundation
 
-/// Runs the ostt CLI. Apps opened from the Finder get a minimal PATH, so
-/// OSTT, and the agents it runs, are looked up on the PATH the user's login
-/// shell sets.
+/// Runs the bundled CLI. The login shell's PATH is still used for optional agents.
 @MainActor
 final class OsttClient {
     static let shared = OsttClient()
@@ -12,20 +10,26 @@ final class OsttClient {
     private(set) var executable: String?
     private var prepared = false
 
-    /// Reads the login shell's PATH once, then finds ostt on it.
+    private let helperDirectory: String? = Bundle.main.bundleURL.pathExtension == "app"
+        ? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path : nil
+
+    var isBundled: Bool { helperDirectory != nil }
+
+    /// Reads the login shell's PATH once, with bundled tools first.
     func prepare() async {
         if !prepared {
             prepared = true
             environment["PATH"] = await Self.loginPath(environment)
+            if let helperDirectory {
+                environment["PATH"] = helperDirectory + ":" + (environment["PATH"] ?? "")
+            }
         }
         locate()
     }
 
-    /// Looks for ostt again, after it was installed.
+    /// A damaged app must not silently use a different engine from Homebrew.
     func locate() {
-        executable = (environment["PATH"] ?? "").split(separator: ":").lazy
-            .map { "\($0)/ostt" }
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        executable = Runtime.executable(helperDirectory: helperDirectory, path: environment["PATH"] ?? "")
     }
 
     func run(_ arguments: [String], timeout: TimeInterval = 10, configHome: String? = nil) async -> CommandResult {

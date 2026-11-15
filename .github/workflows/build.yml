@@ -13,11 +13,50 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
+    outputs:
+      notarized: ${{ steps.build.outputs.notarized }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Test
-        run: swift test
+        run: |
+          swift test
+          bash scripts/test-packaging.sh
+
+      - name: Cache runtime downloads and builds
+        uses: actions/cache@v4
+        with:
+          path: .runtime
+          key: macos-runtime-${{ hashFiles('scripts/runtime-versions.env', 'scripts/build-ffmpeg.sh', 'scripts/prepare-runtime.sh') }}
+
+      - name: Import Developer ID certificate
+        env:
+          CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          [[ $GITHUB_EVENT_NAME != pull_request && $CERTIFICATE_P12 ]] || exit 0
+          keychain="$RUNNER_TEMP/ostt-signing.keychain-db"
+          password=$(openssl rand -base64 32)
+          echo "::add-mask::$password"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk -F '"' '/Developer ID Application:/ { print $2; exit }')
+          [[ $identity ]] || { echo 'No Developer ID Application identity in certificate'; exit 1; }
+          echo "DEVELOPER_ID_APPLICATION=$identity" >> "$GITHUB_ENV"
+          if [[ $APPLE_ID && $APPLE_TEAM_ID && $APPLE_APP_PASSWORD ]]; then
+            xcrun notarytool store-credentials ostt-notary --keychain "$keychain" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            echo "NOTARY_KEYCHAIN_PROFILE=ostt-notary" >> "$GITHUB_ENV"
+            echo "NOTARY_KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
+            echo "NOTARIZE=1" >> "$GITHUB_ENV"
+          fi
 
       # A certificate that stays the same across builds keeps the permissions
       # macOS granted the app; without one it is signed ad hoc.
@@ -26,6 +65,7 @@ jobs:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           SIGNING_CERT: ${{ secrets.SIGNING_CERT }}
         run: |
+          [[ $GITHUB_EVENT_NAME != pull_request && ! ${DEVELOPER_ID_APPLICATION:-} ]] || exit 0
           [[ $SIGNING_KEY && $SIGNING_CERT ]] || exit 0
           printf '%s\n' "$SIGNING_KEY" >"$RUNNER_TEMP/signing-key.pem"
           printf '%s\n' "$SIGNING_CERT" >"$RUNNER_TEMP/signing-cert.pem"
@@ -38,13 +78,38 @@ jobs:
           { echo "SIGNING_KEY=$RUNNER_TEMP/signing-key.pem"; echo "SIGNING_CERT=$RUNNER_TEMP/signing-cert.pem"; } >>"$GITHUB_ENV"
 
       - name: Build the app
+        id: build
         run: |
           version=0.1.0
           [[ $GITHUB_REF == refs/tags/v* ]] && version=${GITHUB_REF#refs/tags/v}
           scripts/build-app.sh "$version"
+          echo "notarized=${NOTARIZE:-0}" >> "$GITHUB_OUTPUT"
           codesign -dv --verbose=2 "build/OSTT Dictation.app" 2>&1 | grep -E 'Identifier|Authority|Signature'
           codesign -d -r- "build/OSTT Dictation.app"
           lipo -archs "build/OSTT Dictation.app/Contents/MacOS/OSTTDictation"
+
+      - name: Remove signing credentials
+        if: always()
+        run: |
+          [[ ! -f "$RUNNER_TEMP/ostt-signing.keychain-db" ]] || security delete-keychain "$RUNNER_TEMP/ostt-signing.keychain-db"
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/signing-key.pem" "$RUNNER_TEMP/signing-cert.pem"
+
+      - name: Upload notarization diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: notarization-diagnostics
+          path: build/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Archive app for Intel runtime check
+        run: ditto -c -k --keepParent "build/OSTT Dictation.app" build/OSTT-Dictation-app.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OSTT-Dictation-app
+          path: build/OSTT-Dictation-app.zip
 
       # Opens the app as a first launch would and photographs the screen, to
       # see the setup window and the menu bar item.
@@ -60,14 +125,46 @@ jobs:
           kill $!
 
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: OSTT-Dictation
+          if-no-files-found: ignore
           path: |
             build/*.dmg
             build/*.png
 
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  intel-runtime:
+    needs: build
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: OSTT-Dictation-app
+          path: bundle
+      - name: Check Intel runtime without Homebrew
+        run: |
+          ditto -xk bundle/OSTT-Dictation-app.zip bundle
+          bash scripts/verify-bundle.sh "bundle/OSTT Dictation.app"
+
+  release:
+    needs: [build, intel-runtime]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: OSTT-Dictation
+          path: release
+      - name: Release test DMG
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" build/*.dmg --prerelease --title "OSTT Dictation ${GITHUB_REF_NAME#v}" --notes "Prototype build."
+          NOTARIZED: ${{ needs.build.outputs.notarized }}
+        run: |
+          notes='Self-contained Mac app with OSTT and its audio converter included.'
+          if [[ $NOTARIZED == 1 ]]; then
+            notes="$notes Signed with Developer ID and notarized by Apple."
+          else
+            notes="$notes This test build is NOT notarized by Apple. On first launch, use System Settings > Privacy & Security > Open Anyway if macOS blocks it."
+          fi
+          gh release create "$GITHUB_REF_NAME" release/*.dmg --repo "$GITHUB_REPOSITORY" --prerelease --title "OSTT Dictation ${GITHUB_REF_NAME#v}" --notes "$notes"
