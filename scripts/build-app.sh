@@ -51,7 +51,8 @@ if [[ ${DEVELOPER_ID_APPLICATION:-} ]]; then
   for binary in "$app/Contents/Helpers/ostt" "$app/Contents/Helpers/ffmpeg"; do
     codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$binary"
   done
-  codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$app"
+  codesign --force --options runtime --timestamp --entitlements "$root/Resources/OSTTDictation.entitlements" \
+    --sign "$DEVELOPER_ID_APPLICATION" "$app"
 elif [[ ${SIGNING_KEY:-} && ${SIGNING_CERT:-} ]]; then
   rcodesign sign --pem-file "$SIGNING_KEY" --pem-file "$SIGNING_CERT" --timestamp-url none "$app"
 else

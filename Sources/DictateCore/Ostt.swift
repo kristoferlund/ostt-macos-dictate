@@ -1,5 +1,15 @@
 import Foundation
 
+/// `ostt model current` exits successfully even when nothing is selected.
+/// A model ID has a provider and a nonempty model, which may itself contain '/'.
+public func selectedModelID(_ output: String) -> String? {
+    let id = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = id.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+    guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }),
+          !id.contains(where: \.isWhitespace) else { return nil }
+    return id
+}
+
 /// An agent from `ostt agent list --format json`. Entries OSTT cannot use
 /// carry an `error` and may lack the other fields.
 public struct Agent: Decodable, Equatable, Identifiable {

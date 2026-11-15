@@ -51,6 +51,14 @@ final class OsttClient {
         return result.status == 0 ? Version(result.stdout) : nil
     }
 
+    func currentModel() async throws -> String? {
+        let result = await run(["model", "current"], timeout: 5)
+        guard result.status == 0 else {
+            throw Failure(osttErrorMessage(result.stderr, fallback: "Could not read the transcription model."))
+        }
+        return selectedModelID(result.stdout)
+    }
+
     func actions() async throws -> [ProcessAction] {
         let result = await run(["process", "list", "--format", "json"], timeout: 5)
         guard result.status == 0 else {

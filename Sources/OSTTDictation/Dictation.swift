@@ -13,6 +13,7 @@ final class Dictation: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     /// Input levels from 0 to 1, oldest first.
     @Published private(set) var levels: [Float] = []
+    @Published private(set) var savedRecordings: [SavedRecording] = []
     static let meterBars = 22
 
     var onPhaseChange: ((Phase) -> Void)?
@@ -25,7 +26,8 @@ final class Dictation: ObservableObject {
     /// The action and screenshot for this dictation, decided while recording.
     private var plan: Task<Plan?, Never>?
     /// Changes with every dictation, so work for a cancelled one is dropped.
-    private var session = UUID()
+    private var attempt = RecordingAttempt(recording: UUID())
+    private var session: UUID { attempt.recording }
 
     private struct Plan {
         var action: String?
@@ -33,15 +35,18 @@ final class Dictation: ObservableObject {
     }
 
     private let directory: URL
-    private var audio: URL { directory.appendingPathComponent("recording.wav") }
-    private var context: URL { directory.appendingPathComponent("context.jpg") }
 
     init(settings: Settings) {
         self.settings = settings
-        // The per-user temporary folder, which only this user can read.
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("ostt-dictate", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                 attributes: [.posixPermissions: 0o700])
+        directory = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/OSTT Dictation/Recordings", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            savedRecordings = try SavedRecording.recover(in: directory)
+        } catch {
+            phase = .failed("Could not open saved recordings: \(error.localizedDescription)")
+        }
     }
 
     /// Permissions and OSTT are in place, so start() can record.
@@ -67,7 +72,7 @@ final class Dictation: ObservableObject {
             return
         }
         guard OsttClient.shared.executable != nil else {
-            fail("OSTT is not installed.")
+            fail("The app's transcription engine is missing. Open Setup and download OSTT Dictation again.")
             needsSetup?()
             return
         }
@@ -76,34 +81,42 @@ final class Dictation: ObservableObject {
             $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0
         }
 
-        try? FileManager.default.removeItem(at: audio)
-        try? FileManager.default.removeItem(at: context)
+        let recording = SavedRecording()
         let recorder = Recorder()
         recorder.onLevel = { [weak self] level in self?.add(level) }
         do {
-            try recorder.start(writingTo: audio)
+            try recording.prepare(in: directory)
+            try recorder.start(writingTo: recording.audio(in: directory))
         } catch {
+            try? recording.discard(in: directory)
             fail(error.localizedDescription)
             return
         }
         self.recorder = recorder
-        session = UUID()
+        attempt = RecordingAttempt(recording: recording.id)
         levels = []
         set(.recording)
         pill.show()
-        let session = session
-        plan = Task { await self.makePlan(for: app, session: session) }
+        let attempt = attempt
+        plan = Task { await self.makePlan(for: app, attempt: attempt) }
     }
 
     func stop() {
         guard phase == .recording, let recorder else { return }
-        recorder.stop()
+        let error = recorder.stop()
         self.recorder = nil
+        if let error {
+            plan?.cancel()
+            // Keep any partial audio rather than claiming transcription worked.
+            saveForRetry(Plan(), session: session, message: "Recording failed: \(error.localizedDescription)")
+            return
+        }
         set(.transcribing)
-        let session = session
+        let attempt = attempt
+        let pendingPlan = plan
         Task {
-            guard let plan = await self.plan?.value, session == self.session else { return }
-            await self.transcribe(plan, session: session)
+            guard let plan = await pendingPlan?.value, attempt == self.attempt else { return }
+            await self.transcribe(plan, attempt: attempt)
         }
     }
 
@@ -118,28 +131,71 @@ final class Dictation: ObservableObject {
         case .idle, .failed:
             return
         }
-        session = UUID()
-        try? FileManager.default.removeItem(at: audio)
-        try? FileManager.default.removeItem(at: context)
+        let cancelled = SavedRecording(id: session)
+        plan?.cancel()
+        attempt = RecordingAttempt(recording: UUID())
+        // Cancelling a retry keeps the original available for another attempt.
+        if !savedRecordings.contains(where: { $0.id == cancelled.id }) {
+            try? cancelled.discard(in: directory)
+        }
         set(.idle)
     }
+
+    /// Retrying from the menu copies instead of pasting into an unexpected app.
+    func retrySavedRecording() {
+        guard phase != .recording && phase != .transcribing, let saved = savedRecordings.first else { return }
+        guard FileManager.default.fileExists(atPath: saved.audio(in: directory).path) else {
+            savedRecordings.removeFirst()
+            fail("This recording was removed outside OSTT Dictation and cannot be retried. Other saved recordings are still available in the microphone menu.")
+            return
+        }
+        let attempt = RecordingAttempt(recording: saved.id)
+        self.attempt = attempt
+        let attachment = saved.hasScreenshot ? saved.screenshot(in: directory) : nil
+        let available = attachment.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        if attachment != nil && available == nil {
+            Notifier.send("Retrying without a screenshot", "The saved screenshot is no longer available. Your recording is still being transcribed.")
+        }
+        let plan = Plan(action: saved.action, attachment: available)
+        set(.transcribing)
+        Task { await transcribe(plan, attempt: attempt, copyOnly: true) }
+    }
+
+    func discardSavedRecording() {
+        guard phase != .recording && phase != .transcribing, let saved = savedRecordings.first else { return }
+        do {
+            try saved.discard(in: directory)
+            savedRecordings.removeFirst()
+            set(.idle)
+        } catch {
+            fail("Could not discard the saved recording: \(error.localizedDescription)")
+        }
+    }
+
+    func showSavedRecordings() { NSWorkspace.shared.open(directory) }
 
     /// Checks OSTT is ready, then picks the processing action for `app`, and
     /// takes its screenshot if it asks for one. Problems with the app's
     /// action are reported and fall back to plain transcription, and with
     /// the screenshot to the action without one; a missing model ends the
     /// dictation now rather than after speaking.
-    private func makePlan(for app: NSRunningApplication?, session: UUID) async -> Plan? {
-        let model = await OsttClient.shared.run(["model", "current"], timeout: 5)
-        guard model.status == 0 else {
-            // Recording, or already waiting for this plan to transcribe.
-            if session == self.session {
+    private func makePlan(for app: NSRunningApplication?, attempt: RecordingAttempt) async -> Plan? {
+        let session = attempt.recording
+        do {
+            guard try await OsttClient.shared.currentModel() != nil else {
+                throw Failure("Choose a transcription model in Setup before dictating.")
+            }
+        } catch {
+            guard !Task.isCancelled else { return nil }
+            if attempt == self.attempt {
                 recorder?.stop()
                 recorder = nil
-                fail(osttErrorMessage(model.stderr, fallback: "No transcription model is selected. Run 'ostt model'."))
+                saveForRetry(Plan(), session: session, message: error.localizedDescription)
+                needsSetup?()
             }
             return nil
         }
+        guard !Task.isCancelled, attempt == self.attempt else { return nil }
         guard let app, let bundle = app.bundleIdentifier, let setting = settings.apps[bundle] else { return Plan() }
         let name = app.localizedName ?? bundle
 
@@ -147,9 +203,11 @@ final class Dictation: ObservableObject {
         do {
             actions = try await OsttClient.shared.actions()
         } catch {
+            guard !Task.isCancelled, attempt == self.attempt else { return nil }
             Notifier.send("Dictating without context", error.localizedDescription)
             return Plan()
         }
+        guard !Task.isCancelled, attempt == self.attempt else { return nil }
         guard let action = actions.first(where: { $0.id == setting.action }) else {
             Notifier.send("Dictating without context",
                           "\(name) is set to '\(setting.action)', which is not a processing action in ostt.toml.")
@@ -165,68 +223,97 @@ final class Dictation: ObservableObject {
             return Plan(action: action.id)
         }
         do {
+            let context = SavedRecording(id: session).screenshot(in: directory)
             try await Screenshot.captureFrontWindow(of: app.processIdentifier, to: context)
+            guard !Task.isCancelled, attempt == self.attempt else {
+                try? FileManager.default.removeItem(at: context)
+                return nil
+            }
             return Plan(action: action.id, attachment: context)
         } catch {
+            guard !Task.isCancelled, attempt == self.attempt else { return nil }
             Notifier.send("Dictating without a screenshot", "Could not take a screenshot of \(name): \(error.localizedDescription)")
             return Plan(action: action.id)
         }
     }
 
-    private func transcribe(_ plan: Plan, session: UUID) async {
-        var arguments = ["transcribe", audio.path]
+    private func transcribe(_ plan: Plan, attempt: RecordingAttempt, copyOnly: Bool = false) async {
+        guard attempt == self.attempt else { return }
+        let session = attempt.recording
+        let recording = SavedRecording(id: session)
+        var arguments = ["transcribe", recording.audio(in: directory).path]
         if let action = plan.action { arguments += ["--process", action] }
         if let attachment = plan.attachment { arguments += ["--attach", attachment.path] }
         let process: Subprocess
         do {
             process = try OsttClient.shared.launch(arguments)
         } catch {
-            fail(error.localizedDescription)
+            saveForRetry(plan, session: session, message: error.localizedDescription)
             return
         }
         worker = process
         let result = await process.wait()
-        guard session == self.session else { return }
+        guard attempt == self.attempt else { return }
         worker = nil
 
         switch result.status {
         case 0:
-            try? FileManager.default.removeItem(at: audio)
-            try? FileManager.default.removeItem(at: context)
-            finish(result.stdout)
+            guard !pastedText(result.stdout).isEmpty else {
+                saveForRetry(plan, session: session, message: "No words were returned. Check the microphone or choose another model, then retry the saved recording.")
+                return
+            }
+            finish(result.stdout, copyOnly: copyOnly)
+            do {
+                try recording.discard(in: directory)
+                savedRecordings.removeAll { $0.id == session }
+            } catch {
+                if !savedRecordings.contains(where: { $0.id == session }) { savedRecordings.append(recording) }
+                fail("Transcription finished, but the saved audio could not be removed: \(error.localizedDescription) Use Discard in the microphone menu or Show Saved Recordings to remove it.")
+            }
         case 3:
-            // The action failed and ostt output the words as heard; they are
-            // in its history, so processing can be retried from there, with
-            // the screenshot, which is kept until the next dictation.
-            try? FileManager.default.removeItem(at: audio)
-            finish(result.stdout)
+            finish(result.stdout, copyOnly: copyOnly)
             let causes = osttErrorMessage(result.stderr).split(separator: "\n").dropFirst().joined(separator: "\n")
-            var again = "ostt process 1 \(plan.action ?? "")"
-            if let attachment = plan.attachment { again += " --attach \(attachment.path)" }
-            Notifier.send("Processing failed, pasted as heard", "\(causes)\nTo process again: \(again)")
+            saveForRetry(plan, session: session, message: "Text actions failed. Your words were \(copyOnly ? "copied" : "pasted") as heard. \(causes)")
         default:
-            // The recording stays for a retry.
             let error = osttErrorMessage(result.stderr, fallback: "Transcription failed.")
-            fail(error, retry: "ostt " + arguments.joined(separator: " "))
+            saveForRetry(plan, session: session, message: error)
         }
     }
 
-    private func finish(_ output: String) {
+    private func saveForRetry(_ plan: Plan, session: UUID, message: String) {
+        let previous = savedRecordings.first { $0.id == session }
+        let saved = SavedRecording(id: session, createdAt: previous?.createdAt ?? Date(),
+                                   action: plan.action, hasScreenshot: plan.attachment != nil)
+        var details = message + " Your recording is saved. Open the microphone menu to retry it."
+        do { try saved.save(in: directory) } catch {
+            details += " Could not save retry details: \(error.localizedDescription)"
+        }
+        if let index = savedRecordings.firstIndex(where: { $0.id == session }) {
+            savedRecordings[index] = saved
+        } else {
+            savedRecordings.append(saved)
+        }
+        fail(details)
+    }
+
+    private func finish(_ output: String, copyOnly: Bool = false) {
         set(.idle)
         let text = pastedText(output)
         guard !text.isEmpty else { return }
-        guard Permission.accessibility.granted else {
+        if copyOnly || !Permission.accessibility.granted {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-            Notifier.send("Copied instead of pasted", "OSTT Dictation needs Accessibility to paste. The text is on the clipboard.")
+            Notifier.send("Transcription copied", copyOnly
+                          ? "Your saved dictation is on the clipboard. Paste it where you want it."
+                          : "OSTT Dictation needs Accessibility to paste. The text is on the clipboard.")
             return
         }
         Paster.paste(text)
     }
 
-    private func fail(_ message: String, retry: String? = nil) {
+    private func fail(_ message: String) {
         set(.failed(message))
-        Notifier.send("Dictation failed", retry.map { "\(message)\nRetry with: \($0)" } ?? message)
+        Notifier.send("Dictation failed", message)
         // Shown for a while, then the icon calms down.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(15))

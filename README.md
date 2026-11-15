@@ -17,18 +17,21 @@ CI produces a test DMG **without Apple Developer credentials**, including for ta
 
 ## Setup
 
-On first launch a window lists what dictation needs, and ticks each off as it is done:
+Basic setup has just three items. The engine is bundled, so there is no separate installation step:
 
 | Item | Why |
 | --- | --- |
-| OSTT | The transcription engine included with the app. Update the app to update it. |
-| Transcription model | **Choose…** opens the bundled model picker in Terminal. This remaining terminal handoff will be replaced by the Rune onboarding UI. |
+| Transcription model | Shows the selected model. **Choose Model…** / **Change…** opens the informative OSTT picker in its own Terminal window: ↑ ↓ to browse, Enter to activate, Esc to return. The profile is configured to close the window on a clean exit and leave errors visible. **Add Cloud API Key…** opens the bundled authentication flow. |
 | Microphone | To hear you. |
 | Accessibility | To notice the hold-to-talk key and paste into the focused app. |
-| Screen Recording (optional) | To send a screenshot of the window in the apps you choose. |
-| Context-aware dictation (optional) | Adds the Ghostwriter and Text cleanup actions to `~/.config/ostt/ostt.toml`, for the agent and model you pick. **Change…** switches them to another agent or model later; an action you have edited in `ostt.toml` is left as it is. |
+
+After setup, click the **Try dictation** box and use your dictation key to test recording, transcription, and paste without leaving the window. **More options** contains optional Screen Recording and the Ghostwriter/Text cleanup actions. Neither an AI agent nor screenshot permission is needed for plain dictation. Actions you edited in `ostt.toml` are preserved.
 
 **Allow…** shows macOS's own prompt, or opens the right pane of System Settings. The window opens again whenever something required is missing, and from **Setup…** in the menu bar card.
+
+Signing and notarization do not pre-grant privacy permissions. Microphone access uses a standard consent prompt. Accessibility requires turning on OSTT Dictation in System Settings; setup opens the relevant pane and detects the change. Screen Recording is requested only from optional screenshot settings. A stable signing identity helps retain permissions across updates. Notification permission is deferred until the app first needs to send a notification.
+
+The picker uses an app-specific Terminal profile, not Apple Events or another terminal installation. It does not change the default Terminal profile or close other windows. If a picker window was closed before it could report completion, **Already closed the picker? Reset** makes the choice available again. Configuration errors are shown in setup with **Show Configuration**, rather than hidden behind a green check.
 
 ## Dictate
 
@@ -52,6 +55,7 @@ Click the microphone for the card:
 - **Hold to talk** picks the key: Right Option, Right Command, Right Control, Fn (Globe), or off.
 - **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
 - **Open at login**, **Setup…** and **Quit**.
+- **Saved dictations** appears after a failure. **Retry and Copy** retries the oldest saved recording with the bundled engine and copies the result, so it cannot paste into the wrong app. **Discard…** asks for confirmation. Recordings survive app restarts and starting another dictation.
 
 Settings are kept in the app's user defaults (`defaults read io.github.kristoferlund.ostt-dictate`), with apps listed by bundle identifier.
 
@@ -59,9 +63,9 @@ Settings are kept in the app's user defaults (`defaults read io.github.kristofer
 
 Dictation in an app with an action runs `ostt transcribe <recording> --process <action>`, plus `--attach <screenshot>` when the screenshot is on. The agent runs with its tools switched off, so text on screen cannot make it run commands or touch files. The setup offers only agents that read your words from stdin, where other users on the Mac cannot see them. [Agents](https://ostt.ai/reference/agents) describes how each one runs.
 
-If the agent fails, OSTT pastes your words as it heard them, and a notification says why and how to process them again. If an app's action is missing, that dictation falls back to plain transcription; if the screenshot fails, the action runs without it. Both come with a notification. macOS applies a Screen Recording permission when the app next starts, so quit and reopen OSTT Dictation after allowing it.
+If the agent fails, OSTT pastes your words as it heard them and saves the recording for an explicit retry from the microphone menu. Retrying may invoke the transcription provider again. If an app's action is missing, that dictation falls back to plain transcription; if the screenshot fails, the action runs without it. Both come with a notification. macOS applies a Screen Recording permission when the app next starts, so quit and reopen OSTT Dictation after allowing it.
 
-The screenshot is of the app's frontmost window only, as a JPEG. It and the recording are kept in the per-user temporary folder until the dictation finishes.
+The screenshot is of the app's frontmost window only, as a JPEG. Each dictation has its own private directory under `~/Library/Application Support/OSTT Dictation/Recordings/`, so cancelled screenshot work cannot overwrite another recording's context. Successful dictations are removed. Failed recordings and their context remain local until successful retry or explicit discard.
 
 ## Build
 
@@ -75,6 +79,8 @@ scripts/build-app.sh 0.1.0
 The build downloads checksum-pinned OSTT binaries for both architectures and compiles a small, LGPL FFmpeg audio converter on the **build machine**, not the user's Mac. The first build requires internet access and takes longer. Pins are in `scripts/runtime-versions.env`; caches are in `.runtime/`. The converter handles dictation WAV/PCM, not arbitrary media files or MP3 encoding. Its corresponding source, license, and exact build recipe are included under the app's `Contents/Resources/ThirdParty/FFmpeg/`.
 
 `build/` then holds `OSTT Dictation.app` and the DMG. The build rejects missing architectures, non-system dynamic libraries, and deployment targets newer than macOS 15.0, and tests WAV-to-PCM conversion with no Homebrew on PATH. CI also runs the bundled tools natively on Intel. A clean-Mac microphone/paste test is still needed before shipping.
+
+Known integration limitation: OSTT 0.0.35 searches standard system FFmpeg locations before PATH. On Macs with Homebrew already installed, it may prefer that FFmpeg over the bundled copy. A future CLI release needs an explicit bundled-converter override; the current packaging smoke test checks the converter directly, not that upstream lookup behavior.
 
 Local builds without a certificate are signed ad hoc, so macOS asks for permissions again after each one. Existing `SIGNING_KEY` and `SIGNING_CERT` PEM files still enable the self-signed development identity via `rcodesign`; that is **not** Apple Developer ID signing or notarization.
 
@@ -104,6 +110,6 @@ DEVELOPER_ID_APPLICATION='Developer ID Application: Your Name (TEAMID)' \
 
 ### UI direction
 
-New onboarding/settings UI will use [Rune](https://github.com/anomalyco/rune), not additional SwiftUI screens. Rune is a pre-release Rust framework; pin a reviewed `dev` revision when integrating it. Keep the working native recording, hotkey, paste, and permission behavior during the migration. The existing SwiftUI screens remain in place until that integration is implemented and tested; this packaging change does not yet replace the model picker or add a dictation test screen.
+Keep the native Swift/AppKit/SwiftUI app for now and improve onboarding incrementally. Retain OSTT's information-rich model picker instead of building a limited duplicate catalog. [Rune](https://github.com/anomalyco/rune) remains a possible future direction, not a prerequisite for a smooth installation.
 
 GitHub Actions builds on every push and publishes a prerelease DMG for each `v*` tag only after both Apple Silicon and Intel runtime checks pass.

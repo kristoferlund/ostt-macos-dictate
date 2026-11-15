@@ -6,12 +6,20 @@ import SwiftUI
 /// off as it is granted. It opens on first launch, and later whenever
 /// something required is missing.
 @MainActor
-final class SetupWindow {
+final class SetupWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model: SetupModel
+    private let settings: Settings
 
-    init(onChange: @escaping () -> Void) {
+    init(settings: Settings, onChange: @escaping () -> Void) {
         model = SetupModel(onChange: onChange)
+        self.settings = settings
+        super.init()
+        model.onPickerReturn = { [weak self] in
+            guard let window = self?.window, window.isVisible else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     var ready: Bool { model.ready }
@@ -24,7 +32,8 @@ final class SetupWindow {
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "OSTT Dictation"
             window.isReleasedWhenClosed = false
-            let controller = NSHostingController(rootView: SetupView(model: model) { [weak window] in
+            window.delegate = self
+            let controller = NSHostingController(rootView: SetupView(model: model, settings: settings) { [weak window] in
                 window?.close()
             })
             window.contentViewController = controller
@@ -36,6 +45,8 @@ final class SetupWindow {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+
+    func windowWillClose(_ notification: Notification) { model.stop() }
 }
 
 @MainActor
@@ -64,10 +75,19 @@ final class SetupModel: ObservableObject {
     @Published var editing = false
     @Published var saving = false
     @Published var saveResult: String?
+    @Published var advancedExpanded = false
+    @Published var terminalTask: String?
+    @Published var terminalLaunching = false
+    @Published var terminalError: String?
+    @Published var screenRecordingRequested = false
 
     private let onChange: () -> Void
     private var timer: Timer?
     private var tick = 0
+    private var refreshing = false
+    private var terminalSession: TerminalSetupSession?
+    private var terminalGeneration = UUID()
+    var onPickerReturn: (() -> Void)?
 
     init(onChange: @escaping () -> Void) {
         self.onChange = onChange
@@ -102,8 +122,7 @@ final class SetupModel: ObservableObject {
         agents.first { $0.id == id }?.name ?? id
     }
 
-    /// Re-checks while the window is open: permissions every second, OSTT,
-    /// which the user may be installing in Terminal, every few.
+    /// Re-checks permissions and model changes while Settings is open.
     func start() {
         timer?.invalidate()
         Task { await refreshOstt() }
@@ -111,6 +130,7 @@ final class SetupModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.readPermissions()
+                self.checkTerminalCompletion()
                 self.tick += 1
                 if self.tick % 4 == 0 { Task { await self.refreshOstt() } }
             }
@@ -132,6 +152,10 @@ final class SetupModel: ObservableObject {
     }
 
     func refreshOstt() async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        checkTerminalCompletion()
         let client = OsttClient.shared
         await client.prepare()
         guard client.executable != nil else {
@@ -148,14 +172,15 @@ final class SetupModel: ObservableObject {
             return
         }
         set(.ready(version.description))
-        let current = await client.run(["model", "current"], timeout: 5)
-        if current.status == 0 {
-            model = current.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            model = try await client.currentModel()
             modelError = nil
-        } else {
+        } catch {
             model = nil
-            modelError = osttErrorMessage(current.stderr, fallback: "No transcription model is selected.")
+            modelError = error.localizedDescription
         }
+        onChange()
+        guard advancedExpanded else { return }
         await readActions()
         if agents.isEmpty {
             do {
@@ -237,24 +262,67 @@ final class SetupModel: ObservableObject {
         }
     }
 
-    /// Runs `command` in a new Terminal window, for OSTT's own interactive
-    /// steps such as choosing a model.
-    func runInTerminal(_ command: String) {
-        let script = FileManager.default.temporaryDirectory.appendingPathComponent("ostt-dictate-setup.command")
-        let path = Runtime.shellQuote(OsttClient.shared.environment["PATH"] ?? "/usr/bin:/bin")
-        let text = "#!/bin/zsh -l\nexport PATH=\(path)\n\(command)\nsetup_status=$?\necho\nif [ $setup_status -eq 0 ]; then\n  echo 'Done. You can close this window.'\nelse\n  echo 'Setup failed. Review the error above and try again.'\nfi\n"
-        do {
-            try text.write(to: script, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-            NSWorkspace.shared.open(script)
-        } catch {
-            Notifier.send("Could not open Terminal", error.localizedDescription)
+    func openPicker(command: String = "model") {
+        guard terminalTask == nil else { return }
+        terminalTask = command
+        terminalLaunching = true
+        terminalError = nil
+        let generation = UUID()
+        terminalGeneration = generation
+        Task {
+            do {
+                let session = try await TerminalSetupSession.open(arguments: [command])
+                guard terminalGeneration == generation else { return }
+                terminalSession = session
+                terminalLaunching = false
+            } catch {
+                guard terminalGeneration == generation else { return }
+                terminalTask = nil
+                terminalLaunching = false
+                terminalError = "Could not open the picker: \(error.localizedDescription) Try again."
+            }
         }
+    }
+
+    func returnToPicker() {
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        NSWorkspace.shared.openApplication(at: terminal, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// The user explicitly confirms closing a window that never started, or a
+    /// Terminal session killed before it could write its completion receipt.
+    func resetPicker() {
+        guard !terminalLaunching else { return }
+        terminalGeneration = UUID()
+        terminalSession?.removeReceipt()
+        terminalSession = nil
+        terminalTask = nil
+        terminalError = nil
+    }
+
+    private func checkTerminalCompletion() {
+        guard let session = terminalSession, let status = session.status else { return }
+        session.removeReceipt()
+        terminalSession = nil
+        terminalTask = nil
+        if status != 0 && ![129, 130, 143].contains(status) {
+            terminalError = "Setup did not finish. The error is shown in the Terminal window. Choose Try Again to retry; your previous settings are kept."
+        }
+        if status == 0 && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Terminal" {
+            onPickerReturn?()
+        }
+        Task { await refreshOstt() }
+    }
+
+    func revealConfiguration() {
+        NSWorkspace.shared.activateFileViewerSelecting([ContextSetup.config])
     }
 }
 
 struct SetupView: View {
     @ObservedObject var model: SetupModel
+    @ObservedObject var settings: Settings
+    @State private var testText = ""
     let close: () -> Void
 
     var body: some View {
@@ -268,34 +336,65 @@ struct SetupView: View {
                 }
             }
 
-            VStack(spacing: 0) {
-                osttRow
-                Divider()
-                modelRow
-                ForEach(Permission.allCases) { permission in
-                    Divider()
-                    Row(done: model.permissions[permission] == true, optional: !permission.required,
-                        title: permission.title, detail: permission.purpose) {
-                        if model.permissions[permission] != true {
-                            Button("Allow…") { permission.request() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(spacing: 0) {
+                        engineProblem
+                        modelRow
+                        ForEach(Permission.allCases.filter(\.required)) { permission in
+                            Divider()
+                            Row(done: model.permissions[permission] == true, optional: !permission.required,
+                                title: permission.title, detail: permission.guidance) {
+                                if model.permissions[permission] != true {
+                                    Button(permission.actionTitle) { permission.request() }
+                                }
+                            }
                         }
                     }
-                }
-                if permissionNote {
-                    Text("After allowing Screen Recording, macOS may ask you to quit and reopen OSTT Dictation.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 34)
-                        .padding(.bottom, 8)
-                }
-                Divider()
-                actionsRow
-            }
-            .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 8).fill(.primary.opacity(0.04)))
+                    .padding(.horizontal, 12)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(.primary.opacity(0.04)))
 
-            Spacer(minLength: 0)
+                    if model.ready {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Try dictation").font(.headline)
+                            Text(testInstructions).font(.callout).foregroundStyle(.secondary)
+                            TextEditor(text: $testText)
+                                .font(.body)
+                                .frame(height: 64)
+                                .padding(4)
+                                .background(.background, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                                .accessibilityLabel("Try dictation here")
+                        }
+                    }
+
+                    DisclosureGroup("More options", isExpanded: $model.advancedExpanded) {
+                        VStack(spacing: 0) {
+                            actionsRow
+                            Divider()
+                            Row(done: model.permissions[.screenRecording] == true, optional: true,
+                                title: Permission.screenRecording.title, detail: Permission.screenRecording.purpose) {
+                                if model.permissions[.screenRecording] != true {
+                                    Button(Permission.screenRecording.actionTitle) {
+                                        model.screenRecordingRequested = true
+                                        Permission.screenRecording.request()
+                                    }
+                                }
+                            }
+                            if model.screenRecordingRequested {
+                                Text("After allowing Screen Recording, quit and reopen OSTT Dictation if macOS asks you to.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .onChange(of: model.advancedExpanded) { _, expanded in
+                        if expanded { Task { await model.refreshOstt() } }
+                    }
+                }
+            }
+
             HStack {
                 Text("OSTT Dictation keeps running in the menu bar.")
                     .font(.callout)
@@ -310,61 +409,80 @@ struct SetupView: View {
             }
         }
         .padding(20)
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 520, height: 620)
     }
 
-    private var permissionNote: Bool {
-        model.permissions[.screenRecording] != true
+    private var testInstructions: String {
+        if settings.holdKey != .off {
+            return "Click in the box, hold \(settings.holdKey.title), speak, then release. Your words should appear here."
+        }
+        if let shortcut = settings.toggleShortcut {
+            return "Click in the box and press \(KeyNames.describe(shortcut)) to start and stop dictation."
+        }
+        return "Choose a hold-to-talk key or shortcut from the menu bar to try dictation here."
     }
 
-    @ViewBuilder private var osttRow: some View {
+    @ViewBuilder private var engineProblem: some View {
         switch model.ostt {
         case .checking:
-            Row(done: false, title: "OSTT", detail: "Looking for OSTT…") { ProgressView().controlSize(.small) }
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Getting ready…").foregroundStyle(.secondary)
+            }.padding(.vertical, 10)
         case .missing:
-            if OsttClient.shared.isBundled {
-                Row(done: false, title: "Transcription engine", detail: "The app is incomplete. Download OSTT Dictation again and replace the copy in Applications.") { EmptyView() }
-            } else {
-                Row(done: false, title: "OSTT", detail: "The speech-to-text program dictation runs. Installed with Homebrew.") {
-                    Button("Install…") {
-                        model.runInTerminal("""
-                        if command -v brew >/dev/null; then
-                          brew tap kristoferlund/ostt && brew install ostt
-                        else
-                          echo 'OSTT is installed with Homebrew, which is not installed. Install it from https://brew.sh, then click Install… again.'
-                        fi
-                        """)
-                    }
-                }
-            }
+            engineError("The app is incomplete. Download OSTT Dictation again and replace the copy in Applications.")
         case .old(let version):
-            if OsttClient.shared.isBundled {
-                Row(done: false, title: "Transcription engine", detail: "This app includes OSTT \(version), but needs \(Version.required) or later. Download a newer OSTT Dictation app.") { EmptyView() }
-            } else {
-                Row(done: false, title: "OSTT", detail: "OSTT \(version) is installed; dictation needs \(Version.required) or later.") {
-                    Button("Update…") { model.runInTerminal("brew update && brew upgrade ostt") }
-                }
-            }
+            engineError("This app includes OSTT \(version), but needs \(Version.required) or later. Download a newer OSTT Dictation app.")
         case .broken(let message):
-            Row(done: false, title: "Transcription engine", detail: message) { EmptyView() }
-        case .ready(let version):
-            Row(done: true, title: "OSTT", detail: OsttClient.shared.isBundled ? "Included with this app · \(version)" : "OSTT \(version)") { EmptyView() }
+            engineError(message)
+        case .ready: EmptyView()
         }
+    }
+
+    private func engineError(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            HStack {
+                Button("Check Again") { Task { await model.refreshOstt() } }
+                Link("Download OSTT Dictation", destination: URL(string: "https://github.com/kristoferlund/ostt-macos-dictate/releases")!)
+            }
+        }.padding(.vertical, 10)
     }
 
     @ViewBuilder private var modelRow: some View {
         if case .ready = model.ostt {
-            Row(done: model.model != nil, title: "Transcription model",
-                detail: model.model ?? "Local models run offline on this Mac; cloud models need an API key.") {
-                Button(model.model == nil ? "Choose…" : "Change…") {
-                    if let executable = OsttClient.shared.executable {
-                        model.runInTerminal(Runtime.shellQuote(executable) + " model")
+            VStack(alignment: .leading, spacing: 6) {
+                Row(done: model.model != nil, title: "Transcription model",
+                    detail: model.model ?? "Choose a local model to run on this Mac, or add an API key for a cloud provider.") {
+                    if model.terminalTask != nil {
+                        Button("Open Terminal") { model.returnToPicker() }
+                    } else {
+                        Button(model.terminalError != nil ? "Try Again" : model.model == nil ? "Choose Model…" : "Change…") {
+                            model.openPicker()
+                        }
                     }
                 }
+                if let error = model.modelError {
+                    Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                    Button("Show Configuration") { model.revealConfiguration() }
+                }
+                if let error = model.terminalError {
+                    Text(error).font(.callout).foregroundStyle(.red)
+                }
+                if model.terminalTask != nil {
+                    Button("Already closed the picker? Reset") { model.resetPicker() }
+                        .buttonStyle(.link).font(.caption)
+                        .disabled(model.terminalLaunching)
+                }
+                Text("In the picker, use ↑ ↓ to browse, Enter to activate, and Esc to return here. The window closes when you leave the picker.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Add Cloud API Key…") { model.openPicker(command: "auth") }
+                    .buttonStyle(.link)
+                    .disabled(model.terminalTask != nil)
             }
+            .padding(.bottom, 10)
         } else {
-            Row(done: false, title: "Transcription model", detail: "Chosen after OSTT is installed.") { EmptyView() }
+            EmptyView()
         }
     }
 
@@ -386,7 +504,7 @@ struct SetupView: View {
                     .padding(.bottom, 10)
             }
         } else {
-            Row(done: false, optional: true, title: "Context-aware dictation", detail: "Set up after OSTT and a model.") {
+            Row(done: false, optional: true, title: "Context-aware dictation", detail: "Choose a transcription model first. Plain dictation works without these options.") {
                 EmptyView()
             }
         }
@@ -411,7 +529,7 @@ struct SetupView: View {
             if let error = model.agentsError {
                 Text(error).font(.caption).foregroundStyle(.red)
             } else if model.offeredAgents.isEmpty {
-                Text("No agent is installed. Install and sign in to one, such as \(model.agents.filter { $0.error == nil && !$0.promptInArgs }.prefix(3).map(\.name).joined(separator: ", ")).")
+                Text("No supported AI agent is installed. Plain dictation works without one. To use text actions, install and sign in to an agent such as \(model.agents.filter { $0.error == nil && !$0.promptInArgs }.prefix(3).map(\.name).joined(separator: ", ")).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -448,7 +566,7 @@ struct SetupView: View {
                             model.saveResult = nil
                         }
                     }
-                    Button(model.missingActions.isEmpty ? "Save" : "Add to ostt.toml") { Task { await model.save() } }
+                    Button(model.missingActions.isEmpty ? "Save" : "Enable Text Actions") { Task { await model.save() } }
                         .disabled(model.saving || model.modelsLoading || !ActionTemplate.isValidModel(model.chosenModel))
                 }
             }

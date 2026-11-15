@@ -79,6 +79,7 @@ final class CardModel: ObservableObject {
     @Published var actionsError: String?
     @Published var expanded: String?
     @Published var actionsLoaded = false
+    @Published var selectedModel: String?
     private var forwarding: [AnyCancellable] = []
 
     init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
@@ -94,7 +95,8 @@ final class CardModel: ObservableObject {
     }
 
     var ready: Bool {
-        OsttClient.shared.executable != nil && Permission.allCases.filter(\.required).allSatisfy(\.granted)
+        OsttClient.shared.executable != nil && selectedModel != nil
+            && Permission.allCases.filter(\.required).allSatisfy(\.granted)
     }
 
     var hasDictationActions: Bool {
@@ -121,6 +123,7 @@ final class CardModel: ObservableObject {
             return a != b ? a : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
         Task {
+            selectedModel = try? await OsttClient.shared.currentModel()
             do {
                 actions = try await OsttClient.shared.actions()
                 actionsError = nil
@@ -159,6 +162,7 @@ final class CardModel: ObservableObject {
 
 struct CardView: View {
     @ObservedObject var model: CardModel
+    @State private var confirmingDiscard = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -174,6 +178,10 @@ struct CardView: View {
                 .padding(12)
                 Divider()
             }
+            if !model.dictation.savedRecordings.isEmpty {
+                savedRecordingSection
+                Divider()
+            }
             appsSection
             Divider()
             KeysSection(settings: model.settings, hotkeys: model.hotkeys)
@@ -184,11 +192,35 @@ struct CardView: View {
         .frame(width: 340)
     }
 
+    private var savedRecordingSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let count = model.dictation.savedRecordings.count
+            Text(count == 1 ? "Saved dictation" : "Saved dictations (\(count))").font(.subheadline.weight(.semibold))
+            Text("Retry the oldest recording and copy the result, without recording again.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Retry and Copy") { model.dictation.retrySavedRecording() }
+                Button("Discard…") { confirmingDiscard = true }
+                Spacer()
+                Button { model.dictation.showSavedRecordings() } label: { Image(systemName: "folder") }
+                    .help("Show saved recordings")
+            }
+            .disabled(model.dictation.phase == .recording || model.dictation.phase == .transcribing)
+        }
+        .padding(12)
+        .confirmationDialog("Discard this saved dictation? This cannot be undone.", isPresented: $confirmingDiscard) {
+            Button("Discard Recording", role: .destructive) { model.dictation.discardSavedRecording() }
+        }
+    }
+
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("OSTT Dictation").font(.headline)
                 Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                if let selected = model.selectedModel {
+                    Text(selected).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer()
             if model.dictation.phase == .recording || model.dictation.phase == .transcribing {

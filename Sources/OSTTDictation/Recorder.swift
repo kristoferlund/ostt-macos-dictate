@@ -11,6 +11,8 @@ final class Recorder: @unchecked Sendable {
     private var file: AVAudioFile?
     private var peak: Float = 0
     private var lastLevel = Date.distantPast
+    private var writeError: Error?
+    private var wroteAudio = false
 
     func start(writingTo url: URL) throws {
         let input = engine.inputNode
@@ -38,9 +40,21 @@ final class Recorder: @unchecked Sendable {
                 status.pointee = .haveData
                 return buffer
             }
-            guard error == nil, converted.frameLength > 0 else { return }
+            if let error {
+                self.queue.async { if self.writeError == nil { self.writeError = error } }
+                return
+            }
+            guard converted.frameLength > 0 else { return }
             // The tap's buffer is reused; the converted one is ours to keep.
-            self.queue.async { try? self.file?.write(from: converted) }
+            self.queue.async {
+                guard let file = self.file else { return }
+                do {
+                    try file.write(from: converted)
+                    self.wroteAudio = true
+                } catch {
+                    if self.writeError == nil { self.writeError = error }
+                }
+            }
         }
         engine.prepare()
         do {
@@ -53,11 +67,15 @@ final class Recorder: @unchecked Sendable {
     }
 
     /// Stops recording; the WAV is complete when this returns.
-    func stop() {
+    @discardableResult func stop() -> Error? {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         // Releasing the file writes its header.
-        queue.sync { file = nil }
+        return queue.sync {
+            file = nil
+            if let writeError { return writeError }
+            return wroteAudio ? nil : Failure("No audio was recorded. Check the microphone in System Settings and try again.")
+        }
     }
 
     private func measure(_ buffer: AVAudioPCMBuffer) {

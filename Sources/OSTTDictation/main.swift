@@ -5,11 +5,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = Settings()
     private lazy var dictation = Dictation(settings: settings)
     private lazy var hotkeys = Hotkeys(dictation: dictation, settings: settings)
-    private lazy var setup = SetupWindow { [weak self] in self?.menuBar?.show(self?.dictation.phase ?? .idle) }
+    private lazy var setup = SetupWindow(settings: settings) { [weak self] in self?.menuBar?.show(self?.dictation.phase ?? .idle) }
     private var menuBar: MenuBar?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Notifier.requestAuthorization()
         menuBar = MenuBar(dictation: dictation, settings: settings, hotkeys: hotkeys) { [weak self] in
             self?.setup.show()
         }

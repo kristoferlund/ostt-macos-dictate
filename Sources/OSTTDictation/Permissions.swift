@@ -26,6 +26,27 @@ enum Permission: CaseIterable, Identifiable {
 
     var required: Bool { self != .screenRecording }
 
+    @MainActor var actionTitle: String {
+        switch self {
+        case .microphone:
+            return AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined ? "Allow…" : "Open Settings…"
+        case .accessibility, .screenRecording:
+            return Self.prompted.contains(self) ? "Open Settings…" : "Allow…"
+        }
+    }
+
+    var guidance: String {
+        switch self {
+        case .microphone:
+            return AVCaptureDevice.authorizationStatus(for: .audio) == .denied
+                ? "Microphone access is off. Open Settings and turn on OSTT Dictation."
+                : purpose
+        case .accessibility:
+            return "To use the dictation key and paste text. In Privacy & Security, turn on OSTT Dictation; macOS may ask for your Mac password or Touch ID."
+        case .screenRecording: return purpose
+        }
+    }
+
     var granted: Bool {
         switch self {
         case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -76,15 +97,22 @@ enum Permission: CaseIterable, Identifiable {
 }
 
 enum Notifier {
-    static func requestAuthorization() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
-
     static func send(_ title: String, _ body: String) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        let center = UNUserNotificationCenter.current()
+        // Notifications are optional: don't add a third permission prompt to
+        // first launch before the user has even tried dictation.
+        center.getNotificationSettings { settings in
+            if settings.authorizationStatus == .notDetermined {
+                center.requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+                    if allowed { center.add(request) }
+                }
+            } else {
+                center.add(request)
+            }
+        }
     }
 }
