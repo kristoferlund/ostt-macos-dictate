@@ -267,6 +267,11 @@ public func parseOsttError(_ stderr: String, fallback: String = "") -> OsttError
         return OsttError(kind: kind, message: envelope.error.message, causes: causes)
     }
     let plain = legacyOsttErrorMessage(stderr, fallback: fallback)
+    // OSTT 0.0.36 accepts `model current --format json`, but reports an
+    // unconfigured engine as a plain-text error rather than a JSON envelope.
+    if plain == "No model selected. Run 'ostt model' to choose one." {
+        return OsttError(kind: .noModelSelected, message: plain, causes: [])
+    }
     return OsttError(kind: nil, message: plain, causes: [])
 }
 

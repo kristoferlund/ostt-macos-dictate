@@ -25,12 +25,14 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     var ready: Bool { model.ready }
 
     func refresh() async { await model.refreshOstt() }
+    func cancelDownload() { model.cancelDownload() }
 
     func show() {
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 600),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "OSTT Dictation"
+            window.identifier = Self.windowID
             window.isReleasedWhenClosed = false
             window.delegate = self
             let controller = NSHostingController(rootView: SetupView(model: model, settings: settings) { [weak window] in
@@ -47,6 +49,16 @@ final class SetupWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) { model.stop() }
+    static let windowID = NSUserInterfaceItemIdentifier("OSTTSetup")
+
+    /// SwiftUI's TextEditor is backed by an NSTextView. Single-line configuration
+    /// fields use the window's shared field editor and are not dictation tests.
+    static var focusedTestEditor: NSTextView? {
+        guard NSApp.isActive, let window = NSApp.keyWindow, window.identifier == windowID,
+              let editor = window.firstResponder as? NSTextView, editor.isEditable, !editor.isFieldEditor
+        else { return nil }
+        return editor
+    }
 }
 
 @MainActor
@@ -77,9 +89,10 @@ final class SetupModel: ObservableObject {
     @Published var saving = false
     @Published var saveResult: String?
     @Published var advancedExpanded = false
-    @Published var terminalTask: String?
+    @Published var installing: String?
+    @Published var downloadPercent: Int?
     @Published var terminalLaunching = false
-    @Published var terminalError: String?
+    @Published var modelSelectionError: String?
     @Published var screenRecordingRequested = false
 
     private let onChange: () -> Void
@@ -87,7 +100,7 @@ final class SetupModel: ObservableObject {
     private var tick = 0
     private var refreshing = false
     private var terminalSession: TerminalSetupSession?
-    private var terminalGeneration = UUID()
+    private var downloadProcess: Subprocess?
     var onPickerReturn: (() -> Void)?
 
     init(onChange: @escaping () -> Void) {
@@ -172,7 +185,6 @@ final class SetupModel: ObservableObject {
             set(.old(version.description))
             return
         }
-        set(.ready(version.description))
         do {
             modelInfo = try await client.currentModelInfo()
             modelError = nil
@@ -181,6 +193,7 @@ final class SetupModel: ObservableObject {
             modelInfo = nil
             modelError = error.localizedDescription
         }
+        set(.ready(version.description))
         onChange()
         guard advancedExpanded else { return }
         await readActions()
@@ -264,51 +277,60 @@ final class SetupModel: ObservableObject {
         }
     }
 
-    func openPicker(command: String = "model") {
-        guard terminalTask == nil else { return }
-        terminalTask = command
-        terminalLaunching = true
-        terminalError = nil
-        let generation = UUID()
-        terminalGeneration = generation
-        Task {
-            do {
-                let session = try await TerminalSetupSession.open(arguments: [command])
-                guard terminalGeneration == generation else { return }
-                terminalSession = session
-                terminalLaunching = false
-            } catch {
-                guard terminalGeneration == generation else { return }
-                terminalTask = nil
-                terminalLaunching = false
-                terminalError = "Could not open the picker: \(error.localizedDescription) Try again."
+    func install(_ id: String, name: String) async {
+        guard installing == nil, !terminalLaunching else { return }
+        installing = name
+        modelSelectionError = nil
+        downloadPercent = nil
+        defer {
+            installing = nil
+            downloadProcess = nil
+        }
+        let client = OsttClient.shared
+        do {
+            let process = try client.launch(["model", "local", "download", id])
+            downloadProcess = process
+            let download = await process.wait { [weak self] percent in
+                Task { @MainActor in
+                    guard let self, self.downloadProcess === process else { return }
+                    self.downloadPercent = max(self.downloadPercent ?? 0, percent)
+                }
             }
+            guard download.status == 0 else {
+                throw Failure(osttNotificationMessage(download.stderr, fallback: "Could not download \(name)."))
+            }
+            let selection = await client.run(["model", "select", id], timeout: 60)
+            guard selection.status == 0 else {
+                throw Failure(osttNotificationMessage(selection.stderr, fallback: "Could not select \(name)."))
+            }
+            await refreshOstt()
+        } catch {
+            modelSelectionError = error.localizedDescription
         }
     }
 
-    func returnToPicker() {
-        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
-        NSWorkspace.shared.openApplication(at: terminal, configuration: NSWorkspace.OpenConfiguration())
-    }
+    func cancelDownload() { downloadProcess?.terminate() }
 
-    /// The user explicitly confirms closing a window that never started, or a
-    /// Terminal session killed before it could write its completion receipt.
-    func resetPicker() {
-        guard !terminalLaunching else { return }
-        terminalGeneration = UUID()
-        terminalSession?.removeReceipt()
-        terminalSession = nil
-        terminalTask = nil
-        terminalError = nil
+    func openPicker() {
+        guard !terminalLaunching, installing == nil else { return }
+        terminalLaunching = true
+        modelSelectionError = nil
+        Task {
+            defer { terminalLaunching = false }
+            do {
+                terminalSession = try await TerminalSetupSession.open(arguments: ["model"])
+            } catch {
+                modelSelectionError = "Could not open the picker: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func checkTerminalCompletion() {
         guard let session = terminalSession, let status = session.status else { return }
         session.removeReceipt()
         terminalSession = nil
-        terminalTask = nil
         if status != 0 && ![129, 130, 143].contains(status) {
-            terminalError = "Setup did not finish. The error is shown in the Terminal window. Choose Try Again to retry; your previous settings are kept."
+            modelSelectionError = "Model selection did not finish. See Terminal for details."
         }
         if status == 0 && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Terminal" {
             onPickerReturn?()
@@ -370,13 +392,29 @@ struct SetupView: View {
                         }
                     }
 
-                    DisclosureGroup("More options", isExpanded: $model.advancedExpanded) {
+                    Button {
+                        model.advancedExpanded.toggle()
+                        if model.advancedExpanded { Task { await model.refreshOstt() } }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: model.advancedExpanded ? "chevron.down" : "chevron.right")
+                                .frame(width: 12)
+                            Text("More options")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(model.advancedExpanded ? "Expanded" : "Collapsed")
+                    if model.advancedExpanded {
                         VStack(spacing: 0) {
                             actionsRow
                             Divider()
                             Row(done: model.permissions[.screenRecording] == true, optional: true,
                                 title: Permission.screenRecording.title, detail: Permission.screenRecording.purpose) {
-                                if model.permissions[.screenRecording] != true {
+                                if model.permissions[.screenRecording] == true {
+                                    Button("Open Settings…") { Permission.screenRecording.openSettings() }
+                                } else {
                                     Button(Permission.screenRecording.actionTitle) {
                                         model.screenRecordingRequested = true
                                         Permission.screenRecording.request()
@@ -390,9 +428,6 @@ struct SetupView: View {
                             }
                         }
                         .padding(.horizontal, 12)
-                    }
-                    .onChange(of: model.advancedExpanded) { _, expanded in
-                        if expanded { Task { await model.refreshOstt() } }
                     }
                 }
             }
@@ -454,39 +489,54 @@ struct SetupView: View {
     @ViewBuilder private var modelRow: some View {
         if case .ready = model.ostt {
             VStack(alignment: .leading, spacing: 6) {
-                Row(done: model.model != nil, title: "Transcription model",
-                    detail: model.modelInfo.map { $0.streaming ? "\($0.model) (streaming)" : $0.model }
-                        ?? "Choose a local model to run on this Mac, or add an API key for a cloud provider.") {
-                    if model.terminalTask != nil {
-                        Button("Open Terminal") { model.returnToPicker() }
-                    } else {
-                        Button(model.terminalError != nil ? "Try Again" : model.model == nil ? "Choose Model…" : "Change…") {
-                            model.openPicker()
+                Row(done: model.model != nil, title: "Transcription model", detail: modelDetail) {
+                    if model.installing == nil {
+                        if model.model == nil && model.modelError == nil {
+                            Menu("Choose Model…") {
+                                preset("Parakeet Ultra", "parakeet/parakeet-ultra", "707 MB · Recommended")
+                                preset("Whisper Small", "whisper/small", "466 MB · Multilingual")
+                                preset("Whisper Base", "whisper/base", "142 MB · Smallest")
+                                Divider()
+                                Button("Other Model…") { model.openPicker() }
+                            }
+                            .fixedSize()
+                            .disabled(model.terminalLaunching)
+                        } else {
+                            Button("Select Model…") { model.openPicker() }
+                                .disabled(model.terminalLaunching)
                         }
                     }
+                }
+                if model.installing != nil {
+                    ProgressView(value: model.downloadPercent.map { Double($0) }, total: 100)
+                        .progressViewStyle(.linear)
+                        .accessibilityLabel("Model download")
                 }
                 if let error = model.modelError {
                     Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled)
                     Button("Show Configuration") { model.revealConfiguration() }
                 }
-                if let error = model.terminalError {
+                if let error = model.modelSelectionError {
                     Text(error).font(.callout).foregroundStyle(.red)
                 }
-                if model.terminalTask != nil {
-                    Button("Already closed the picker? Reset") { model.resetPicker() }
-                        .buttonStyle(.link).font(.caption)
-                        .disabled(model.terminalLaunching)
-                }
-                Text("In the picker, use ↑ ↓ to browse, Enter to activate, and Esc to return here. The window closes when you leave the picker.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("Add Cloud API Key…") { model.openPicker(command: "auth") }
-                    .buttonStyle(.link)
-                    .disabled(model.terminalTask != nil)
             }
             .padding(.bottom, 10)
         } else {
             EmptyView()
         }
+    }
+
+    private var modelDetail: String {
+        if let name = model.installing { return "Installing \(name)…" }
+        if let current = model.modelInfo {
+            let label = current.streaming ? "\(current.model) (streaming)" : current.model
+            return "\(label)\nUse the OSTT command-line app to choose or configure your model."
+        }
+        return "Choose a model to download and use offline on this Mac."
+    }
+
+    private func preset(_ name: String, _ id: String, _ detail: String) -> some View {
+        Button("\(name) — \(detail)") { Task { await model.install(id, name: name) } }
     }
 
     @ViewBuilder private var actionsRow: some View {

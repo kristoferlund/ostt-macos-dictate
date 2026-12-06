@@ -1,26 +1,8 @@
 import Foundation
 
 /// An app-owned Terminal session, without Apple Events or changes to the user's
-/// default profile. Terminal closes clean exits but leaves errors on screen.
+/// default profile.
 public enum TerminalSetup {
-    public static func profile(script: URL, title: String = "OSTT Dictation — Choose a Model") -> [String: Any] {
-        [
-            "type": "Window Settings",
-            "name": "OSTT Dictation",
-            "ProfileCurrentVersion": 2.07,
-            "WindowTitle": title,
-            "ShowShellCommandInTitle": false,
-            "ShowRepresentedURLPathInTitle": false,
-            "CommandString": "/bin/zsh -f " + Runtime.shellQuote(script.path),
-            "RunCommandAsShell": true,
-            "shellExitAction": 1,
-            "ShouldRestoreContent": false,
-            "Bell": false,
-            "columnCount": 110,
-            "rowCount": 34,
-        ]
-    }
-
     public static func script(executable: String, arguments: [String], environment: [String: String], completion: URL) -> String {
         // Match the app's config/credential locations, not an unrelated login
         // shell's XDG overrides. Never write API keys into the launcher script.
@@ -49,7 +31,7 @@ public enum TerminalSetup {
           exit 0
         else
           setup_status=$?
-          /usr/bin/printf '\\nSetup did not finish. Return to OSTT Dictation and choose Try Again.\\nYou can close this window; your existing settings are kept.\\n'
+          /usr/bin/printf '\\nModel selection did not finish.\\n'
           exit "$setup_status"
         fi
 

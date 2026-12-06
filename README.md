@@ -21,7 +21,7 @@ Basic setup has just three items. The engine is bundled, so there is no separate
 
 | Item | Why |
 | --- | --- |
-| Transcription model | Shows the selected model. **Choose Model…** / **Change…** opens the informative OSTT picker in its own Terminal window: ↑ ↓ to browse, Enter to activate, Esc to return. The profile is configured to close the window on a clean exit and leave errors visible. **Add Cloud API Key…** opens the bundled authentication flow. |
+| Transcription model | On first setup, **Choose Model…** offers Parakeet Ultra, Whisper Small, and Whisper Base. Setup downloads and selects your choice. **Other Model…** opens the full OSTT picker in Terminal. If a model is already selected, Setup shows its name and a **Select Model…** button. |
 | Microphone | To hear you. |
 | Accessibility | To notice the hold-to-talk key and paste into the focused app. |
 
@@ -31,7 +31,7 @@ After setup, click the **Try dictation** box and use your dictation key to test 
 
 Signing and notarization do not pre-grant privacy permissions. Microphone access uses a standard consent prompt. Accessibility requires turning on OSTT Dictation in System Settings; setup opens the relevant pane and detects the change. Screen Recording is requested only from optional screenshot settings. A stable signing identity helps retain permissions across updates. Notification permission is deferred until the app first needs to send a notification.
 
-The picker uses an app-specific Terminal profile, not Apple Events or another terminal installation. It does not change the default Terminal profile or close other windows. If a picker window was closed before it could report completion, **Already closed the picker? Reset** makes the choice available again. Configuration errors are shown in setup with **Show Configuration**, rather than hidden behind a green check.
+The picker runs the bundled `ostt model` in Terminal and shares the app's configuration. Setup refreshes the selected model when it changes.
 
 ## Dictate
 
@@ -59,7 +59,7 @@ Click the microphone for the card:
 - **Hold to talk** picks the key: Right Option, Right Command, Right Control, Fn (Globe), or off.
 - **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
 - **Live typing** turns live word-by-word typing on or off for streaming models (on by default; apps with a processing action still stream in the background and paste the processed result on stop).
-- **Open at login**, **Setup…** and **Quit**.
+- **Start at login** starts the menu-bar app when you sign in to your Mac. **Setup…** reopens the setup window; **Quit** exits the app.
 - **Saved dictations** appears after a failure. **Retry and Copy** retries the oldest saved recording with the bundled engine and copies the result, so it cannot paste into the wrong app. **Discard…** asks for confirmation. Recordings survive app restarts and starting another dictation.
 
 Settings are kept in the app's user defaults (`defaults read io.github.kristoferlund.ostt-dictate`), with apps listed by bundle identifier.

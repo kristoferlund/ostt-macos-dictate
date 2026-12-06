@@ -274,12 +274,20 @@ struct CardView: View {
                     .font(.subheadline)
                     .padding(.horizontal, 12)
             }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(model.apps) { app in AppRowView(model: model, app: app) }
+            if model.apps.isEmpty {
+                Text("Open an app to choose its dictation settings here.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(model.apps) { app in AppRowView(model: model, app: app) }
+                    }
                 }
+                // NSPopover measures its hosting view at its ideal size. A
+                // ScrollView with just a maximum height can collapse to zero.
+                .frame(height: model.expanded == nil ? min(220, CGFloat(model.apps.count) * 46) : 220)
             }
-            .frame(maxHeight: 280)
         }
         .padding(.bottom, 8)
     }
@@ -299,9 +307,10 @@ struct CardView: View {
 
     private var footer: some View {
         HStack {
-            Toggle("Open at login", isOn: Binding(get: { model.settings.openAtLogin },
+            Toggle("Start at login", isOn: Binding(get: { model.settings.openAtLogin },
                                                   set: { model.settings.openAtLogin = $0 }))
                 .toggleStyle(.checkbox)
+                .help("Start OSTT Dictation in the menu bar when you sign in to your Mac.")
             Spacer()
             Button("Setup…") { model.showSetup() }
             Button("Quit") { NSApp.terminate(nil) }

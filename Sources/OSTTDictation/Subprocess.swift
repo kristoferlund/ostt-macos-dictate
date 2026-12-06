@@ -1,4 +1,5 @@
 import Darwin
+import DictateCore
 import Foundation
 
 struct CommandResult: Sendable {
@@ -65,7 +66,7 @@ final class Subprocess: @unchecked Sendable {
     }
 
     /// Waits for it to exit. A program killed by a signal reports 128 + signal.
-    func wait() async -> CommandResult {
+    func wait(downloadProgress: (@Sendable (Int) -> Void)? = nil) async -> CommandResult {
         await withCheckedContinuation { continuation in
             Thread.detachNewThread {
                 let output = Collected()
@@ -74,7 +75,21 @@ final class Subprocess: @unchecked Sendable {
                     output.done.signal()
                 }
                 reader.start()
-                let errors = FileHandle(fileDescriptor: self.stderrFD, closeOnDealloc: true).readDataToEndOfFile()
+                let handle = FileHandle(fileDescriptor: self.stderrFD, closeOnDealloc: true)
+                let errors: String
+                if let downloadProgress {
+                    var output = ModelDownloadOutput()
+                    while true {
+                        let data = handle.availableData
+                        let previous = output.percent
+                        output.read(data.isEmpty ? Data([10]) : data)
+                        if let percent = output.percent, percent != previous { downloadProgress(percent) }
+                        if data.isEmpty { break }
+                    }
+                    errors = output.diagnostics
+                } else {
+                    errors = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
+                }
                 output.done.wait()
                 var raw: Int32 = 0
                 while waitpid(self.pid, &raw, 0) == -1 && errno == EINTR {}
@@ -84,7 +99,7 @@ final class Subprocess: @unchecked Sendable {
                 continuation.resume(returning: CommandResult(
                     status: status,
                     stdout: String(decoding: output.data, as: UTF8.self),
-                    stderr: String(decoding: errors, as: UTF8.self)))
+                    stderr: errors))
             }
         }
     }

@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        setup.cancelDownload()
         dictation.cancel()
         OsttClient.shared.stopManagedDaemonSync()
     }

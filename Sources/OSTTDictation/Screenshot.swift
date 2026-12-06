@@ -11,8 +11,16 @@ enum Screenshot {
     @MainActor
     static func captureFocusTarget() -> FocusTarget? {
         if let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-           (session["CGSSessionScreenIsLocked"] as? Bool) == true {
+            (session["CGSSessionScreenIsLocked"] as? Bool) == true {
             return nil
+        }
+        // For our own accessory app AppKit knows the actual key window and
+        // responder. A system-wide AX lookup can fail for the calling process.
+        if NSApp.isActive, NSApp.keyWindow?.identifier == SetupWindow.windowID {
+            guard let window = SetupWindow.focusedTestEditor?.window,
+                  let id = CGWindowID(exactly: window.windowNumber),
+                  let bundle = Bundle.main.bundleIdentifier else { return nil }
+            return FocusTarget(pid: ProcessInfo.processInfo.processIdentifier, bundleIdentifier: bundle, windowID: id)
         }
         guard let app = NSWorkspace.shared.frontmostApplication,
               let bundle = app.bundleIdentifier else {
