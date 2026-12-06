@@ -1,15 +1,16 @@
 import DictateCore
 import Foundation
 
-/// Runs the bundled CLI. The login shell's PATH is still used for optional agents.
+/// Runs the user's installed CLI, including when launched from Finder.
 @MainActor
 final class OsttClient {
     static let shared = OsttClient()
 
     private(set) var environment = ProcessInfo.processInfo.environment
     private(set) var executable: String?
-    private var prepared = false
+    private var loginPathTask: Task<String, Never>?
     private var cachedCapabilitiesFor: String?
+    private var cachedModificationDate: Date?
     private var cachedSupportsStreaming = false
     private var cachedSupportsJsonTranscribe = false
 
@@ -20,27 +21,18 @@ final class OsttClient {
     private var pendingDaemonModel: CurrentModel??
     private var lastSyncedDaemonModel: CurrentModel??
 
-    private let helperDirectory: String? = Bundle.main.bundleURL.pathExtension == "app"
-        ? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path : nil
-
-    var isBundled: Bool { helperDirectory != nil }
-
-    /// Reads the login shell's PATH once, with bundled tools first.
+    /// Read the login PATH once, but look for the CLI on every setup refresh.
     func prepare() async {
-        if !prepared {
-            prepared = true
-            environment["PATH"] = await Self.loginPath(environment)
-            if let helperDirectory {
-                environment["PATH"] = helperDirectory + ":" + (environment["PATH"] ?? "")
-            }
+        if loginPathTask == nil {
+            loginPathTask = Task { [environment] in await Self.loginPath(environment) }
         }
+        environment["PATH"] = await loginPathTask?.value
         locate()
     }
 
-    /// A damaged app must not silently use a different engine from Homebrew.
     func locate() {
         let previous = executable
-        executable = Runtime.executable(helperDirectory: helperDirectory, path: environment["PATH"] ?? "")
+        executable = Runtime.executable(home: NSHomeDirectory(), path: environment["PATH"] ?? "")
         if executable != previous {
             cachedCapabilitiesFor = nil
             cachedSupportsStreaming = false
@@ -103,7 +95,11 @@ final class OsttClient {
     /// Transient probe failures are not cached.
     func transcribeCapabilities() async -> (streaming: Bool, json: Bool) {
         guard let executable else { return (false, false) }
-        if cachedCapabilitiesFor == executable {
+        // Homebrew and the installer can replace the CLI while the menu-bar
+        // app is running. Re-probe when that happens, even at the same path.
+        let binary = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+        let modified = try? binary.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        if cachedCapabilitiesFor == executable, let modified, modified == cachedModificationDate {
             return (cachedSupportsStreaming, cachedSupportsJsonTranscribe)
         }
         let help = await run(["transcribe", "--help"], timeout: 3)
@@ -111,6 +107,7 @@ final class OsttClient {
         let supportsStream = help.stdout.contains("--stream")
         let supportsJson = help.stdout.contains("--format")
         cachedCapabilitiesFor = executable
+        cachedModificationDate = modified
         cachedSupportsStreaming = supportsStream
         cachedSupportsJsonTranscribe = supportsJson
         return (supportsStream, supportsJson)

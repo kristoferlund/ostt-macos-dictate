@@ -124,6 +124,7 @@ final class CardModel: ObservableObject {
             return a != b ? a : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
         Task {
+            await OsttClient.shared.prepare()
             do {
                 let info = try await OsttClient.shared.currentModelInfo()
                 selectedModelInfo = info

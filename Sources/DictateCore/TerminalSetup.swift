@@ -3,13 +3,17 @@ import Foundation
 /// An app-owned Terminal session, without Apple Events or changes to the user's
 /// default profile.
 public enum TerminalSetup {
-    public static func script(executable: String, arguments: [String], environment: [String: String], completion: URL) -> String {
+    public static let installCommand = "/usr/bin/curl -fsSL https://ostt.ai/install | /bin/bash -s -- --no-deps"
+
+    public static func script(executable: String, arguments: [String], environment: [String: String]?, completion: URL) -> String {
         // Match the app's config/credential locations, not an unrelated login
         // shell's XDG overrides. Never write API keys into the launcher script.
         let variables = ["HOME", "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
-        let exports = variables.map { name in
-            environment[name].map { "export \(name)=\(Runtime.shellQuote($0))" } ?? "unset \(name)"
-        }.joined(separator: "\n")
+        let exports = environment.map { values in
+            variables.map { name in
+                values[name].map { "export \(name)=\(Runtime.shellQuote($0))" } ?? "unset \(name)"
+            }.joined(separator: "\n")
+        } ?? ""
         let command = ([executable] + arguments).map(Runtime.shellQuote).joined(separator: " ")
         let receipt = Runtime.shellQuote(completion.path)
         let temporary = Runtime.shellQuote(completion.path + ".tmp")
@@ -31,7 +35,6 @@ public enum TerminalSetup {
           exit 0
         else
           setup_status=$?
-          /usr/bin/printf '\\nModel selection did not finish.\\n'
           exit "$setup_status"
         fi
 

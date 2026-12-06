@@ -1,10 +1,10 @@
 #!/bin/bash
-# Portable contract tests. Real Mach-O, signing and audio checks run on macOS CI.
+# Portable contract tests. Real Mach-O and signing checks run on macOS CI.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT
-mkdir -p "$temporary/tools" "$temporary/Test App.app/Contents/MacOS" "$temporary/Test App.app/Contents/Helpers"
+mkdir -p "$temporary/tools" "$temporary/Test App.app/Contents/MacOS"
 app="$temporary/Test App.app"
 
 cat > "$temporary/tools/xcrun" <<'EOF'
@@ -25,6 +25,8 @@ esac
 EOF
 cat > "$temporary/tools/otool" <<'EOF'
 #!/bin/bash
+[[ $1 == -arch && $2 == all ]] || exit 1
+shift 2
 if [[ $1 == -L ]]; then
   printf '%s:\n\t%s (compatibility version 1.0.0)\n' "$2" "${FAKE_LIBRARY:-/usr/lib/libSystem.B.dylib}"
 elif [[ ${FAKE_LEGACY:-0} == 1 ]]; then
@@ -41,20 +43,8 @@ case "$2" in
   *) exit 1 ;;
 esac
 EOF
-cat > "$app/Contents/Helpers/ostt" <<'EOF'
-#!/bin/bash
-printf 'ostt 0.0.35\n'
-EOF
-cat > "$app/Contents/Helpers/ffmpeg" <<'EOF'
-#!/bin/bash
-if [[ $1 == -version ]]; then
-  printf 'ffmpeg test stub\n'
-else
-  /bin/dd if=/dev/zero of="${@: -1}" bs=4800 count=1 2>/dev/null
-fi
-EOF
-cp "$app/Contents/Helpers/ostt" "$app/Contents/MacOS/OSTTDictation"
-chmod +x "$temporary/tools/"* "$app/Contents/Helpers/"* "$app/Contents/MacOS/OSTTDictation"
+touch "$app/Contents/MacOS/OSTTDictation"
+chmod +x "$temporary/tools/"* "$app/Contents/MacOS/OSTTDictation"
 export PATH="$temporary/tools:$PATH"
 
 expect_failure() {
@@ -71,7 +61,8 @@ expect_failure env FAKE_LIBRARY=@rpath/libmissing.dylib bash "$root/scripts/veri
 expect_failure env FAKE_MINOS=16.0 bash "$root/scripts/verify-bundle.sh" "$app"
 expect_failure env FAKE_MINOS=15.1 bash "$root/scripts/verify-bundle.sh" "$app"
 expect_failure env FAKE_ARCH_EXIT=1 bash "$root/scripts/verify-bundle.sh" "$app"
-chmod -x "$app/Contents/Helpers/ffmpeg"
+mkdir -p "$app/Contents/Helpers"
+touch "$app/Contents/Helpers/ostt"
 expect_failure bash "$root/scripts/verify-bundle.sh" "$app"
 
 export NOTARY_KEYCHAIN_PROFILE=test
@@ -81,21 +72,13 @@ expect_failure env FAKE_NOTARY_STATUS=Invalid bash "$root/scripts/notarize.sh" "
 expect_failure env FAKE_NOTARY_EXIT=1 bash "$root/scripts/notarize.sh" "$temporary/test.dmg"
 
 # Exercise the complete credential-free packaging path in an isolated project.
-# Only macOS commands and runtime preparation are stubbed, not build-app.sh.
+# Only macOS commands are stubbed, not build-app.sh.
 fixture="$temporary/project"
 mkdir -p "$fixture/scripts" "$fixture/Resources" "$temporary/swift-bin"
 cp "$root/scripts/build-app.sh" "$root/scripts/verify-bundle.sh" "$fixture/scripts/"
 cp "$root/Resources/Info.plist" "$fixture/Resources/"
 touch "$fixture/Resources/AppIcon.png"
-chmod +x "$app/Contents/Helpers/ffmpeg"
 cp "$app/Contents/MacOS/OSTTDictation" "$temporary/swift-bin/OSTTDictation"
-cat > "$fixture/scripts/prepare-runtime.sh" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd)
-mkdir -p "$root/.runtime/bin" "$root/.runtime/ThirdParty"
-cp "$TEST_HELPERS/ostt" "$TEST_HELPERS/ffmpeg" "$root/.runtime/bin/"
-EOF
 cat > "$temporary/tools/swift" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$TEST_SWIFT_BIN"
@@ -113,14 +96,10 @@ done
 chmod +x "$temporary/tools/"*
 env -u DEVELOPER_ID_APPLICATION -u SIGNING_KEY -u SIGNING_CERT \
   -u NOTARIZE -u NOTARY_KEYCHAIN_PROFILE -u NOTARY_KEYCHAIN_PATH \
-  TEST_HELPERS="$app/Contents/Helpers" TEST_SWIFT_BIN="$temporary/swift-bin" \
+  TEST_SWIFT_BIN="$temporary/swift-bin" \
   TEST_CODESIGN_LOG="$temporary/codesign.log" \
   bash "$fixture/scripts/build-app.sh" test > "$temporary/build.log"
 [[ -f "$fixture/build/OSTT-Dictation-test.dmg" ]] || { echo 'Credential-free build did not produce a DMG' >&2; exit 1; }
 grep -q -- '--force --sign -' "$temporary/codesign.log"
 
-source "$root/scripts/runtime-versions.env"
-for checksum in "$OSTT_ARM64_SHA256" "$OSTT_X86_64_SHA256" "$FFMPEG_SHA256"; do
-  [[ $checksum =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid runtime checksum pin' >&2; exit 1; }
-done
 echo 'Packaging contracts passed (macOS commands stubbed; not a native runtime test).'

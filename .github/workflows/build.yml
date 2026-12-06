@@ -23,12 +23,6 @@ jobs:
           swift test
           bash scripts/test-packaging.sh
 
-      - name: Cache runtime downloads and builds
-        uses: actions/cache@v4
-        with:
-          path: .runtime
-          key: macos-runtime-${{ hashFiles('scripts/runtime-versions.env', 'scripts/build-ffmpeg.sh', 'scripts/prepare-runtime.sh') }}
-
       - name: Import Developer ID certificate
         env:
           CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
@@ -142,10 +136,15 @@ jobs:
         with:
           name: OSTT-Dictation-app
           path: bundle
-      - name: Check Intel runtime without Homebrew
+      - name: Verify and launch the app on Intel
         run: |
           ditto -xk bundle/OSTT-Dictation-app.zip bundle
           bash scripts/verify-bundle.sh "bundle/OSTT Dictation.app"
+          "bundle/OSTT Dictation.app/Contents/MacOS/OSTTDictation" &
+          pid=$!
+          sleep 5
+          kill -0 "$pid"
+          kill "$pid"
 
   release:
     needs: [build, intel-runtime]
@@ -161,7 +160,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NOTARIZED: ${{ needs.build.outputs.notarized }}
         run: |
-          notes='Self-contained Mac app with OSTT and its audio converter included.'
+          notes='Uses the OSTT CLI installed on your Mac. Open Setup to install OSTT and choose a model.'
           if [[ $NOTARIZED == 1 ]]; then
             notes="$notes Signed with Developer ID and notarized by Apple."
           else

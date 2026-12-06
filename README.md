@@ -7,17 +7,17 @@ It is the macOS counterpart of the [OSTT dictation plugin for Omarchy](https://g
 ## Requirements
 
 - macOS 15 or later, on Apple Silicon or Intel.
-- The app includes [OSTT](https://ostt.ai) and its audio converter. No Homebrew, developer tools, or separate CLI installation is needed.
+- [OSTT](https://ostt.ai) CLI 0.0.32 or later. Setup can install it for you. The menu-bar app uses your CLI's models, credentials, and configuration.
 
 ## Install
 
-Open the DMG and drag **OSTT Dictation** into Applications, then open it from there. Grant microphone and Accessibility permissions and choose a transcription model. The engine is already included.
+Open the DMG, drag **OSTT Dictation** into Applications, and open it. Setup looks for `~/.local/bin/ostt` (the standard install location), then your login shell's PATH and common Homebrew locations. If OSTT is missing or too old, click **Install OSTT…** or **Update OSTT…** to run the official Bash installer in macOS Terminal. Setup detects the installed CLI without restarting. Nothing is installed automatically.
 
 CI produces a test DMG **without Apple Developer credentials**, including for tagged prereleases. Download it from the workflow's **OSTT-Dictation** artifact, or from the tagged prerelease. Without Apple credentials it uses the existing self-signed identity when available, otherwise ad-hoc signing, and is **not notarized**. If macOS blocks the first launch, go to **System Settings > Privacy & Security > Open Anyway**. These builds are for testing, not friction-free public onboarding yet.
 
 ## Setup
 
-Basic setup has just three items. The engine is bundled, so there is no separate installation step:
+Once OSTT is installed, Setup asks for three things:
 
 | Item | Why |
 | --- | --- |
@@ -31,7 +31,7 @@ After setup, click the **Try dictation** box and use your dictation key to test 
 
 Signing and notarization do not pre-grant privacy permissions. Microphone access uses a standard consent prompt. Accessibility requires turning on OSTT Dictation in System Settings; setup opens the relevant pane and detects the change. Screen Recording is requested only from optional screenshot settings. A stable signing identity helps retain permissions across updates. Notification permission is deferred until the app first needs to send a notification.
 
-The picker runs the bundled `ostt model` in Terminal and shares the app's configuration. Setup refreshes the selected model when it changes.
+The picker runs your installed `ostt model` in Terminal. You can also run that command yourself. Setup refreshes the selected model when it changes.
 
 ## Dictate
 
@@ -45,7 +45,7 @@ While you speak, a pill at the bottom of the screen shows your level between two
 
 When using a local streaming model (such as Parakeet v3, Parakeet Ultra, or Pianissimo) with plain dictation and **Live typing** enabled, committed words appear in the active window as you speak without touching your clipboard. If you switch to another window while speaking, live typing pauses automatically and catches up live if you return to the original window before stopping. If you finish in a different window — or if the active window cannot be positively verified — OSTT Dictation never auto-pastes into the wrong app; it copies the transcript to the clipboard and notifies you instead.
 
-When a local model is selected and you are not already managing your own `launchd` service (`ostt daemon install`), OSTT Dictation keeps the bundled `ostt daemon` warm in the background for sub-millisecond startup and stops it cleanly when you quit the app.
+When a local model is selected, OSTT Dictation starts `ostt daemon` if needed and stops the daemon it started when you quit. If you have installed your own `launchd` service with `ostt daemon install`, the app leaves it running.
 
 Right Option also types characters such as `@` and `é`. Typing with it held, or a tap shorter than 0.3 seconds, cancels instead of pasting.
 
@@ -60,7 +60,7 @@ Click the microphone for the card:
 - **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
 - **Live typing** turns live word-by-word typing on or off for streaming models (on by default; apps with a processing action still stream in the background and paste the processed result on stop).
 - **Start at login** starts the menu-bar app when you sign in to your Mac. **Setup…** reopens the setup window; **Quit** exits the app.
-- **Saved dictations** appears after a failure. **Retry and Copy** retries the oldest saved recording with the bundled engine and copies the result, so it cannot paste into the wrong app. **Discard…** asks for confirmation. Recordings survive app restarts and starting another dictation.
+- **Saved dictations** appears after a failure. **Retry and Copy** retries the oldest saved recording with OSTT and copies the result, so it cannot paste into the wrong app. **Discard…** asks for confirmation. Recordings survive app restarts and starting another dictation.
 
 Settings are kept in the app's user defaults (`defaults read io.github.kristoferlund.ostt-dictate`), with apps listed by bundle identifier.
 
@@ -81,11 +81,9 @@ swift test
 scripts/build-app.sh 0.1.0
 ```
 
-The build downloads checksum-pinned OSTT binaries for both architectures and compiles a small, LGPL FFmpeg audio converter on the **build machine**, not the user's Mac. The first build requires internet access and takes longer. Pins are in `scripts/runtime-versions.env`; caches are in `.runtime/`. The converter handles dictation WAV/PCM, not arbitrary media files or MP3 encoding. Its corresponding source, license, and exact build recipe are included under the app's `Contents/Resources/ThirdParty/FFmpeg/`.
+`build/` holds the universal `OSTT Dictation.app` and the DMG. Neither OSTT nor FFmpeg is bundled. The build checks both app architectures, system libraries, and the macOS 15.0 deployment target. CI smoke-tests the app on Apple Silicon and Intel.
 
-`build/` then holds `OSTT Dictation.app` and the DMG. The build rejects missing architectures, non-system dynamic libraries, and deployment targets newer than macOS 15.0, and tests WAV-to-PCM conversion with no Homebrew on PATH. CI also runs the bundled tools natively on Intel. A clean-Mac microphone/paste test is still needed before shipping.
-
-Known integration limitation: OSTT 0.0.35 searches standard system FFmpeg locations before PATH. On Macs with Homebrew already installed, it may prefer that FFmpeg over the bundled copy. A future CLI release needs an explicit bundled-converter override; the current packaging smoke test checks the converter directly, not that upstream lookup behavior.
+Setup uses the official installer with `--no-deps`. OSTT releases before [native audio support](https://github.com/kristoferlund/ostt/pull/154) can still need FFmpeg for some transcription paths, including Berget realtime.
 
 Local builds without a certificate are signed ad hoc, so macOS asks for permissions again after each one. Existing `SIGNING_KEY` and `SIGNING_CERT` PEM files still enable the self-signed development identity via `rcodesign`; that is **not** Apple Developer ID signing or notarization.
 
@@ -101,7 +99,7 @@ This is optional for test builds. To enable notarization later, an active Apple 
 | `APPLE_TEAM_ID` | Developer team ID |
 | `APPLE_APP_PASSWORD` | App-specific password for that Apple account |
 
-When configured, CI imports these into a temporary keychain, signs the helpers and app with hardened runtime and a secure timestamp, notarizes and staples the app, then signs, notarizes and staples the DMG. Signing credentials are removed after the build. Pull requests never import signing credentials. Missing credentials do not block CI or tagged prereleases; release notes explicitly identify unnotarized test builds. If configured signing/notarization fails, CI still fails rather than silently downgrading the build.
+When configured, CI imports these into a temporary keychain, signs the app with hardened runtime and a secure timestamp, notarizes and staples the app, then signs, notarizes and staples the DMG. Signing credentials are removed after the build. Pull requests never import signing credentials. Missing credentials do not block CI or tagged prereleases; release notes explicitly identify unnotarized test builds. If configured signing/notarization fails, CI still fails rather than silently downgrading the build.
 
 Switching from the old self-signed identity to Developer ID may require granting permissions once again.
 

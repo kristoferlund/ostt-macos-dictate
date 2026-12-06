@@ -85,8 +85,9 @@ final class Dictation: ObservableObject {
             needsSetup?()
             return
         }
+        OsttClient.shared.locate()
         guard OsttClient.shared.executable != nil else {
-            fail("The app's transcription engine is missing. Open Setup and download OSTT Dictation again.")
+            fail("OSTT is not installed. Open Setup to install the command-line app.")
             needsSetup?()
             return
         }

@@ -2,20 +2,18 @@ import Testing
 @testable import DictateCore
 
 @Suite struct RuntimeTests {
-    @Test func packagedEngineWinsOverAnUnrelatedHomebrewVersion() {
-        let helpers = "/Applications/OSTT Dictation.app/Contents/Helpers"
-        #expect(Runtime.executable(helperDirectory: helpers, path: "/opt/homebrew/bin",
-                                   isExecutable: { _ in true }) == helpers + "/ostt")
+    @Test func detectsTheOfficialInstallWithoutChangingFinderPath() {
+        let resolve = { (installed: Bool) in
+            Runtime.executable(home: "/Users/me", path: "/usr/bin",
+                               isExecutable: { installed && $0 == "/Users/me/.local/bin/ostt" })
+        }
+        #expect(resolve(false) == nil)
+        #expect(resolve(true) == "/Users/me/.local/bin/ostt")
     }
 
-    @Test func brokenPackagesDoNotSilentlyFallBackToHomebrew() {
-        #expect(Runtime.executable(helperDirectory: "/broken/Helpers", path: "/opt/homebrew/bin",
-                                   isExecutable: { $0 == "/opt/homebrew/bin/ostt" }) == nil)
-    }
-
-    @Test func sourceBuildsCanStillUseAnInstalledCli() {
-        #expect(Runtime.executable(helperDirectory: nil, path: "/missing:/Users/me/.local/bin",
-                                   isExecutable: { $0 == "/Users/me/.local/bin/ostt" }) == "/Users/me/.local/bin/ostt")
+    @Test func findsHomebrewOrOtherShellInstalls() {
+        #expect(Runtime.executable(home: "/Users/me", path: "/missing:/opt/homebrew/bin",
+                                   isExecutable: { $0 == "/opt/homebrew/bin/ostt" }) == "/opt/homebrew/bin/ostt")
     }
 
     @Test func terminalSetupQuotesAppPathsInsteadOfExecutingTheirContents() {

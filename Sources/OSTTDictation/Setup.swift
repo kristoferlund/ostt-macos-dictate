@@ -92,6 +92,7 @@ final class SetupModel: ObservableObject {
     @Published var installing: String?
     @Published var downloadPercent: Int?
     @Published var terminalLaunching = false
+    @Published var installerError: String?
     @Published var modelSelectionError: String?
     @Published var screenRecordingRequested = false
 
@@ -311,16 +312,18 @@ final class SetupModel: ObservableObject {
 
     func cancelDownload() { downloadProcess?.terminate() }
 
-    func openPicker() {
+    func openTerminal(_ action: TerminalSetupSession.Action) {
         guard !terminalLaunching, installing == nil else { return }
         terminalLaunching = true
         modelSelectionError = nil
+        installerError = nil
         Task {
             defer { terminalLaunching = false }
             do {
-                terminalSession = try await TerminalSetupSession.open(arguments: ["model"])
+                terminalSession = try await TerminalSetupSession.open(action)
             } catch {
-                modelSelectionError = "Could not open the picker: \(error.localizedDescription)"
+                let message = "Could not open Terminal: \(error.localizedDescription)"
+                if action == .install { installerError = message } else { modelSelectionError = message }
             }
         }
     }
@@ -330,7 +333,11 @@ final class SetupModel: ObservableObject {
         session.removeReceipt()
         terminalSession = nil
         if status != 0 && ![129, 130, 143].contains(status) {
-            modelSelectionError = "Model selection did not finish. See Terminal for details."
+            if session.action == .install {
+                installerError = "Installation did not finish. See Terminal for details, then try again."
+            } else {
+                modelSelectionError = "Model selection did not finish. See Terminal for details."
+            }
         }
         if status == 0 && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Terminal" {
             onPickerReturn?()
@@ -467,23 +474,25 @@ struct SetupView: View {
                 Text("Getting ready…").foregroundStyle(.secondary)
             }.padding(.vertical, 10)
         case .missing:
-            engineError("The app is incomplete. Download OSTT Dictation again and replace the copy in Applications.")
+            installerRow("OSTT Dictation uses the OSTT command-line app. Install it in Terminal to continue.", button: "Install OSTT…")
         case .old(let version):
-            engineError("This app includes OSTT \(version), but needs \(Version.required) or later. Download a newer OSTT Dictation app.")
+            installerRow("OSTT \(version) is installed. Dictation needs version \(Version.required) or later.", button: "Update OSTT…")
         case .broken(let message):
-            engineError(message)
+            installerRow(message, button: "Reinstall OSTT…")
         case .ready: EmptyView()
         }
     }
 
-    private func engineError(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-            HStack {
-                Button("Check Again") { Task { await model.refreshOstt() } }
-                Link("Download OSTT Dictation", destination: URL(string: "https://github.com/kristoferlund/ostt-macos-dictate/releases")!)
+    private func installerRow(_ message: String, button: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Row(done: false, title: "OSTT command-line app", detail: message) {
+                Button(button) { model.openTerminal(.install) }
+                    .disabled(model.terminalLaunching)
             }
-        }.padding(.vertical, 10)
+            if let error = model.installerError {
+                Text(error).font(.callout).foregroundStyle(.red)
+            }
+        }
     }
 
     @ViewBuilder private var modelRow: some View {
@@ -497,12 +506,12 @@ struct SetupView: View {
                                 preset("Whisper Small", "whisper/small", "466 MB · Multilingual")
                                 preset("Whisper Base", "whisper/base", "142 MB · Smallest")
                                 Divider()
-                                Button("Other Model…") { model.openPicker() }
+                                Button("Other Model…") { model.openTerminal(.model) }
                             }
                             .fixedSize()
                             .disabled(model.terminalLaunching)
                         } else {
-                            Button("Select Model…") { model.openPicker() }
+                            Button("Select Model…") { model.openTerminal(.model) }
                                 .disabled(model.terminalLaunching)
                         }
                     }
@@ -530,9 +539,9 @@ struct SetupView: View {
         if let name = model.installing { return "Installing \(name)…" }
         if let current = model.modelInfo {
             let label = current.streaming ? "\(current.model) (streaming)" : current.model
-            return "\(label)\nUse the OSTT command-line app to choose or configure your model."
+            return "\(label)\nRun ostt model in Terminal to choose or configure a model."
         }
-        return "Choose a model to download and use offline on this Mac."
+        return "Choose a local model, or select Other Model to open ostt model in Terminal."
     }
 
     private func preset(_ name: String, _ id: String, _ detail: String) -> some View {

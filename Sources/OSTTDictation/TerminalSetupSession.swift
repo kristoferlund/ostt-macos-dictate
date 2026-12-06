@@ -4,6 +4,9 @@ import DictateCore
 /// Open an executable .command document in Terminal, using its normal profile.
 @MainActor
 struct TerminalSetupSession {
+    enum Action { case install, model }
+
+    let action: Action
     let directory: URL
     let completion: URL
 
@@ -12,10 +15,20 @@ struct TerminalSetupSession {
         return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    static func open(arguments: [String]) async throws -> TerminalSetupSession {
+    static func open(_ action: Action) async throws -> TerminalSetupSession {
         let client = OsttClient.shared
         await client.prepare()
-        guard let executable = client.executable else { throw OsttMissing() }
+        let executable: String
+        let arguments: [String]
+        switch action {
+        case .install:
+            executable = "/bin/bash"
+            arguments = ["-o", "pipefail", "-c", TerminalSetup.installCommand]
+        case .model:
+            guard let ostt = client.executable else { throw OsttMissing() }
+            executable = ostt
+            arguments = ["model"]
+        }
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
             throw Failure("Terminal could not be found. Open Terminal from Applications > Utilities, then try again.")
         }
@@ -27,10 +40,11 @@ struct TerminalSetupSession {
         do {
             // A pending Terminal request must never read a script overwritten by a
             // later launch. Each request owns immutable launcher files.
-            let script = directory.appendingPathComponent("choose-model.command")
+            let script = directory.appendingPathComponent(action == .install ? "install-ostt.command" : "choose-model.command")
             let completion = directory.appendingPathComponent("completion-\(UUID().uuidString)")
+            // Let the installer see the real shell PATH so its PATH setup works.
             try TerminalSetup.script(executable: executable, arguments: arguments,
-                                     environment: client.environment, completion: completion)
+                                     environment: action == .install ? nil : client.environment, completion: completion)
                 .write(to: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
 
@@ -41,7 +55,7 @@ struct TerminalSetupSession {
                     if let error { continuation.resume(throwing: error) } else { continuation.resume() }
                 }
             }
-            return TerminalSetupSession(directory: directory, completion: completion)
+            return TerminalSetupSession(action: action, directory: directory, completion: completion)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
