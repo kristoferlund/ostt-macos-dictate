@@ -21,6 +21,12 @@ final class Settings: ObservableObject {
         didSet { save(toggleShortcut, "toggleShortcut") }
     }
 
+    /// Whether streaming models type committed words live into the focused
+    /// window as you speak (paused on window switch, catches up on return).
+    @Published var liveTyping: Bool {
+        didSet { defaults.set(liveTyping, forKey: "liveTyping") }
+    }
+
     /// The setup window has been shown once; afterwards it opens only while
     /// something dictation needs is missing.
     var setupSeen: Bool {
@@ -32,6 +38,7 @@ final class Settings: ObservableObject {
         apps = Self.load([String: AppSetting].self, "apps", defaults) ?? [:]
         holdKey = defaults.string(forKey: "holdKey").flatMap(HoldKey.init(rawValue:)) ?? .rightOption
         toggleShortcut = Self.load(Shortcut.self, "toggleShortcut", defaults)
+        liveTyping = defaults.object(forKey: "liveTyping") as? Bool ?? true
     }
 
     var openAtLogin: Bool {

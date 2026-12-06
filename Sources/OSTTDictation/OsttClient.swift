@@ -9,6 +9,11 @@ final class OsttClient {
     private(set) var environment = ProcessInfo.processInfo.environment
     private(set) var executable: String?
     private var prepared = false
+    private var cachedCapabilitiesFor: String?
+    private var cachedSupportsStreaming = false
+    private var cachedSupportsJsonTranscribe = false
+    private var daemonStartedByApp = false
+    private var daemonSyncTask: Task<Void, Never>?
 
     private let helperDirectory: String? = Bundle.main.bundleURL.pathExtension == "app"
         ? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path : nil
@@ -29,7 +34,13 @@ final class OsttClient {
 
     /// A damaged app must not silently use a different engine from Homebrew.
     func locate() {
+        let previous = executable
         executable = Runtime.executable(helperDirectory: helperDirectory, path: environment["PATH"] ?? "")
+        if executable != previous {
+            cachedCapabilitiesFor = nil
+            cachedSupportsStreaming = false
+            cachedSupportsJsonTranscribe = false
+        }
     }
 
     func run(_ arguments: [String], timeout: TimeInterval = 10, configHome: String? = nil) async -> CommandResult {
@@ -46,23 +57,62 @@ final class OsttClient {
         return try Subprocess.launch(executable, arguments, environment: environment)
     }
 
+    func launchStreaming(_ arguments: [String]) throws -> StreamingSubprocess {
+        guard let executable else { throw OsttMissing() }
+        return try StreamingSubprocess.launch(executable, arguments, environment: environment)
+    }
+
     func version() async -> Version? {
         let result = await run(["--version"], timeout: 5)
         return result.status == 0 ? Version(result.stdout) : nil
     }
 
-    func currentModel() async throws -> String? {
-        let result = await run(["model", "current"], timeout: 5)
-        guard result.status == 0 else {
-            throw Failure(osttErrorMessage(result.stderr, fallback: "Could not read the transcription model."))
+    /// Queries the currently selected model, preferring `ostt model current --format json`
+    /// so we also learn whether it is local and supports streaming in one call,
+    /// with fallback to plain `ostt model current` for older OSTT releases (0.0.35).
+    func currentModelInfo() async throws -> CurrentModel? {
+        let jsonResult = await run(["model", "current", "--format", "json"], timeout: 5)
+        if jsonResult.status == 0 {
+            return CurrentModel.parse(jsonResult.stdout)
         }
-        return selectedModelID(result.stdout)
+        if jsonResult.status == 2 {
+            let legacy = await run(["model", "current"], timeout: 5)
+            guard legacy.status == 0 else {
+                throw Failure(osttNotificationMessage(legacy.stderr, fallback: "Could not read the transcription model."))
+            }
+            return CurrentModel.fromLegacyOutput(legacy.stdout)
+        }
+        let parsed = parseOsttError(jsonResult.stderr, fallback: "Could not read the transcription model.")
+        if parsed.kind == .noModelSelected {
+            return nil
+        }
+        throw Failure(notificationSafeError(parsed.fullMessage, fallback: "Could not read the transcription model."))
+    }
+
+    func currentModel() async throws -> String? {
+        try await currentModelInfo()?.model
+    }
+
+    /// Probes `ostt transcribe --help` once per executable to detect `--stream`
+    /// and `--format` support while remaining compatible with OSTT 0.0.35.
+    func transcribeCapabilities() async -> (streaming: Bool, json: Bool) {
+        guard let executable else { return (false, false) }
+        if cachedCapabilitiesFor == executable {
+            return (cachedSupportsStreaming, cachedSupportsJsonTranscribe)
+        }
+        let help = await run(["transcribe", "--help"], timeout: 3)
+        let supportsStream = help.status == 0 && help.stdout.contains("--stream")
+        let supportsJson = help.status == 0 && help.stdout.contains("--format")
+        cachedCapabilitiesFor = executable
+        cachedSupportsStreaming = supportsStream
+        cachedSupportsJsonTranscribe = supportsJson
+        return (supportsStream, supportsJson)
     }
 
     func actions() async throws -> [ProcessAction] {
         let result = await run(["process", "list", "--format", "json"], timeout: 5)
         guard result.status == 0 else {
-            throw Failure(osttErrorMessage(result.stderr, fallback: "Could not list OSTT's processing actions."))
+            throw Failure(osttNotificationMessage(result.stderr, fallback: "Could not list OSTT's processing actions."))
         }
         return try JSONDecoder().decode([ProcessAction].self, from: Data(result.stdout.utf8))
     }
@@ -70,7 +120,7 @@ final class OsttClient {
     func agents() async throws -> [Agent] {
         let result = await run(["agent", "list", "--format", "json"], timeout: 10)
         guard result.status == 0 else {
-            throw Failure(osttErrorMessage(result.stderr, fallback: "OSTT could not list its agents."))
+            throw Failure(osttNotificationMessage(result.stderr, fallback: "OSTT could not list its agents."))
         }
         return try JSONDecoder().decode([Agent].self, from: Data(result.stdout.utf8))
     }
@@ -80,9 +130,51 @@ final class OsttClient {
         // Longer than OSTT gives the agent, so its own error comes through.
         let result = await run(["agent", "models", agent], timeout: 20)
         guard result.status == 0 else {
-            throw Failure(osttErrorMessage(result.stderr, fallback: "OSTT could not list the agent's models."))
+            throw Failure(osttNotificationMessage(result.stderr, fallback: "OSTT could not list the agent's models."))
         }
         return result.stdout.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    /// Keeps the local model daemon warm when a local model is selected and no
+    /// user-installed launchd service is managing it, so streaming and local
+    /// dictation start in < 1 ms instead of reloading model weights per press.
+    func syncDaemon(for model: CurrentModel?) {
+        daemonSyncTask?.cancel()
+        daemonSyncTask = Task { [weak self] in
+            guard let self else { return }
+            let statusResult = await self.run(["daemon", "status"], timeout: 5)
+            guard !Task.isCancelled, statusResult.status == 0 else { return }
+            let status = DaemonStatus.parse(statusResult.stdout)
+            if status.serviceInstalled {
+                // Respect the user's own launchd service; `ostt model` reloads it.
+                self.daemonStartedByApp = false
+                return
+            }
+            if let model, model.local {
+                if !status.running || (self.daemonStartedByApp && status.mismatch) {
+                    let started = await self.run(["daemon", "start"], timeout: 25)
+                    if !Task.isCancelled && started.status == 0 {
+                        self.daemonStartedByApp = true
+                    }
+                }
+            } else if self.daemonStartedByApp {
+                _ = await self.run(["daemon", "stop"], timeout: 5)
+                self.daemonStartedByApp = false
+            }
+        }
+    }
+
+    /// Stops a daemon started by this app on quit so removing the app leaves no
+    /// background processes or orphaned LaunchAgents behind.
+    func stopManagedDaemonSync() {
+        daemonSyncTask?.cancel()
+        daemonSyncTask = nil
+        guard daemonStartedByApp, let executable else { return }
+        daemonStartedByApp = false
+        guard let process = try? Subprocess.launch(executable, ["daemon", "stop"], environment: environment) else {
+            return
+        }
+        process.waitSync(timeout: 2.0)
     }
 
     /// The login shell's PATH, with the usual install locations added, as an

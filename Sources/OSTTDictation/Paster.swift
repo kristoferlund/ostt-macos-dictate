@@ -1,10 +1,27 @@
 import AppKit
+import Carbon.HIToolbox
 
-/// Pastes text into the focused app: puts it on the clipboard, presses
-/// Command-V, and then puts back what the clipboard held.
+/// Delivers dictated text into the focused app: either via clipboard + Command-V
+/// (restoring the previous clipboard) or via live Unicode CGEvent typing without
+/// touching the clipboard.
 @MainActor
 enum Paster {
-    static func paste(_ text: String) {
+    /// Tag written to `eventSourceUserData` on synthetic key events so our own
+    /// hold-to-talk key monitor ignores live-typed characters.
+    static let syntheticEventTag: Int64 = 0x4F53_5454_4C54 // "OSTTLT"
+
+    /// Copies `text` to the general pasteboard. Returns `true` on success.
+    @discardableResult
+    static func copy(_ text: String) -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
+    }
+
+    /// Pastes `text` into the focused app: puts it on the clipboard, presses
+    /// Command-V, and then restores what the clipboard held.
+    @discardableResult
+    static func paste(_ text: String) -> Bool {
         let pasteboard = NSPasteboard.general
         let saved = (pasteboard.pasteboardItems ?? []).map { item in
             item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
@@ -15,15 +32,18 @@ enum Paster {
         item.setString(text, forType: .string)
         // Clipboard managers leave transient items out of their history.
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-        pasteboard.writeObjects([item])
+        guard pasteboard.writeObjects([item]) else { return false }
         let ours = pasteboard.changeCount
 
-        let source = CGEventSource(stateID: .hidSystemState)
-        let v: CGKeyCode = 9
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
+        let v: CGKeyCode = CGKeyCode(kVK_ANSI_V)
         for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: down)
-            event?.flags = .maskCommand
-            event?.post(tap: .cghidEventTap)
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: down) else {
+                return false
+            }
+            event.flags = .maskCommand
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+            event.post(tap: .cghidEventTap)
         }
 
         // Late enough for the app to have read it; skipped if something else
@@ -37,5 +57,83 @@ enum Paster {
                 return item
             })
         }
+        return true
+    }
+
+    /// Types `text` directly into the focused app via Unicode CGEvents without
+    /// modifying the user's clipboard. Uses a private event source with cleared
+    /// modifier flags so a held hold-to-talk modifier key does not turn typed
+    /// text into shortcuts.
+    static func typeText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return true }
+        guard let source = CGEventSource(stateID: .privateState) else { return false }
+
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        // CGEvent.keyboardSetUnicodeString accepts at most 20 UTF-16 code units
+        // per event; batch on Character boundaries up to 16 UTF-16 code units.
+        var chunk: [UniChar] = []
+        chunk.reserveCapacity(16)
+
+        func flushChunk() -> Bool {
+            guard !chunk.isEmpty else { return true }
+            let ok = postUnicode(chunk, source: source)
+            chunk.removeAll(keepingCapacity: true)
+            return ok
+        }
+
+        for character in normalized {
+            if character == "\n" {
+                guard flushChunk(), postKey(CGKeyCode(kVK_Return), source: source) else { return false }
+                continue
+            }
+            if character == "\t" {
+                guard flushChunk(), postKey(CGKeyCode(kVK_Tab), source: source) else { return false }
+                continue
+            }
+            let units = Array(String(character).utf16)
+            if units.count > 16 {
+                guard flushChunk() else { return false }
+                var start = 0
+                while start < units.count {
+                    let end = min(start + 16, units.count)
+                    guard postUnicode(Array(units[start..<end]), source: source) else { return false }
+                    start = end
+                }
+                continue
+            }
+            if chunk.count + units.count > 16 {
+                guard flushChunk() else { return false }
+            }
+            chunk.append(contentsOf: units)
+        }
+        return flushChunk()
+    }
+
+    private static func postUnicode(_ units: [UniChar], source: CGEventSource) -> Bool {
+        var buffer = units
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
+                return false
+            }
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+            event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: &buffer)
+            event.post(tap: .cghidEventTap)
+        }
+        return true
+    }
+
+    private static func postKey(_ keyCode: CGKeyCode, source: CGEventSource) -> Bool {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else {
+                return false
+            }
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+            event.post(tap: .cghidEventTap)
+        }
+        return true
     }
 }

@@ -5,6 +5,7 @@ import DictateCore
 /// windows and the user's default Terminal settings are never closed or changed.
 @MainActor
 struct TerminalSetupSession {
+    let directory: URL
     let completion: URL
 
     var status: Int? {
@@ -48,6 +49,7 @@ struct TerminalSetupSession {
         }
         let data = try PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0)
         try data.write(to: profile, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: profile.path)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -55,10 +57,27 @@ struct TerminalSetupSession {
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
             }
         }
-        return TerminalSetupSession(completion: completion)
+        return TerminalSetupSession(directory: directory, completion: completion)
     }
 
     func removeReceipt() {
-        try? FileManager.default.removeItem(at: completion)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Removes leftover picker directories from previous runs older than 6 hours.
+    static func cleanupStaleSessions() {
+        guard let root = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: false)
+            .appendingPathComponent("OSTT Dictation/Model Picker", isDirectory: true),
+              let entries = try? FileManager.default.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: [.contentModificationDateKey]
+              ) else { return }
+        let cutoff = Date().addingTimeInterval(-6 * 3600)
+        for entry in entries {
+            let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let modified, modified < cutoff {
+                try? FileManager.default.removeItem(at: entry)
+            }
+        }
     }
 }

@@ -43,6 +43,10 @@ The picker uses an app-specific Terminal profile, not Apple Events or another te
 
 While you speak, a pill at the bottom of the screen shows your level between two buttons: ✕ cancels, and ✓ stops and transcribes. It never takes focus, so the text lands in the app you were typing in.
 
+When using a local streaming model (such as Parakeet v3, Parakeet Ultra, or Pianissimo) with plain dictation and **Live typing** enabled, committed words appear in the active window as you speak without touching your clipboard. If you switch to another window while speaking, live typing pauses automatically and catches up live if you return to the original window before stopping. If you finish in a different window — or if the active window cannot be positively verified — OSTT Dictation never auto-pastes into the wrong app; it copies the transcript to the clipboard and notifies you instead.
+
+When a local model is selected and you are not already managing your own `launchd` service (`ostt daemon install`), OSTT Dictation keeps the bundled `ostt daemon` warm in the background for sub-millisecond startup and stops it cleanly when you quit the app.
+
 Right Option also types characters such as `@` and `é`. Typing with it held, or a tap shorter than 0.3 seconds, cancels instead of pasting.
 
 The microphone in the menu bar shows the state: dimmed when idle, red while recording, an hourglass while transcribing, and crossed out for 15 seconds after a failure, with the error in its tooltip and a notification.
@@ -54,6 +58,7 @@ Click the microphone for the card:
 - **Apps** lists the running apps and any already set up. Expand one to choose a processing action for dictation in it, and whether to send a screenshot of its window. Every other app gets plain transcription.
 - **Hold to talk** picks the key: Right Option, Right Command, Right Control, Fn (Globe), or off.
 - **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
+- **Live typing** turns live word-by-word typing on or off for streaming models (on by default; apps with a processing action still stream in the background and paste the processed result on stop).
 - **Open at login**, **Setup…** and **Quit**.
 - **Saved dictations** appears after a failure. **Retry and Copy** retries the oldest saved recording with the bundled engine and copies the result, so it cannot paste into the wrong app. **Discard…** asks for confirmation. Recordings survive app restarts and starting another dictation.
 

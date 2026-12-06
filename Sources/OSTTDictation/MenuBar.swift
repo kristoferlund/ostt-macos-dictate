@@ -79,7 +79,8 @@ final class CardModel: ObservableObject {
     @Published var actionsError: String?
     @Published var expanded: String?
     @Published var actionsLoaded = false
-    @Published var selectedModel: String?
+    @Published var selectedModelInfo: CurrentModel?
+    var selectedModel: String? { selectedModelInfo?.model }
     private var forwarding: [AnyCancellable] = []
 
     init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
@@ -123,7 +124,8 @@ final class CardModel: ObservableObject {
             return a != b ? a : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
         Task {
-            selectedModel = try? await OsttClient.shared.currentModel()
+            selectedModelInfo = try? await OsttClient.shared.currentModelInfo()
+            OsttClient.shared.syncDaemon(for: selectedModelInfo)
             do {
                 actions = try await OsttClient.shared.actions()
                 actionsError = nil
@@ -187,6 +189,8 @@ struct CardView: View {
             KeysSection(settings: model.settings, hotkeys: model.hotkeys)
                 .padding(12)
             Divider()
+            liveTypingSection
+            Divider()
             footer
         }
         .frame(width: 340)
@@ -218,8 +222,9 @@ struct CardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("OSTT Dictation").font(.headline)
                 Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                if let selected = model.selectedModel {
-                    Text(selected).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let selected = model.selectedModelInfo {
+                    Text(selected.streaming ? "\(selected.model) · streaming" : selected.model)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer()
@@ -266,6 +271,19 @@ struct CardView: View {
             .frame(maxHeight: 280)
         }
         .padding(.bottom, 8)
+    }
+
+    private var liveTypingSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Live typing", isOn: Binding(get: { model.settings.liveTyping },
+                                                set: { model.settings.liveTyping = $0 }))
+                .toggleStyle(.checkbox)
+            Text("Types words as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up if you return.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
     }
 
     private var footer: some View {
@@ -323,7 +341,7 @@ private struct AppRowView: View {
                                           set: { model.choose($0.isEmpty ? nil : $0, for: app.id) })) {
                 Text("Plain transcription").tag("")
                 ForEach(model.actions) { action in
-                    Text(action.error == nil ? action.name : "\(action.name) (not usable)").tag(action.id)
+                    Text(action.error == nil && !action.promptInArgs ? action.name : "\(action.name) (not usable)").tag(action.id)
                 }
                 // A setting for an action that is no longer in ostt.toml.
                 if let setting, current == nil {

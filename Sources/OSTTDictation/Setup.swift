@@ -59,7 +59,8 @@ final class SetupModel: ObservableObject {
     }
 
     @Published var ostt: OsttState = .checking
-    @Published var model: String?
+    @Published var modelInfo: CurrentModel?
+    var model: String? { modelInfo?.model }
     @Published var modelError: String?
     @Published var permissions: [Permission: Bool] = [:]
     @Published var actions: [ProcessAction] = []
@@ -173,10 +174,11 @@ final class SetupModel: ObservableObject {
         }
         set(.ready(version.description))
         do {
-            model = try await client.currentModel()
+            modelInfo = try await client.currentModelInfo()
             modelError = nil
+            client.syncDaemon(for: modelInfo)
         } catch {
-            model = nil
+            modelInfo = nil
             modelError = error.localizedDescription
         }
         onChange()
@@ -207,7 +209,7 @@ final class SetupModel: ObservableObject {
     private func set(_ state: OsttState) {
         if ostt != state { ostt = state }
         if case .ready = state { return }
-        model = nil
+        modelInfo = nil
     }
 
     /// Picks the agent and lists its models, preferring `model`.
@@ -453,7 +455,8 @@ struct SetupView: View {
         if case .ready = model.ostt {
             VStack(alignment: .leading, spacing: 6) {
                 Row(done: model.model != nil, title: "Transcription model",
-                    detail: model.model ?? "Choose a local model to run on this Mac, or add an API key for a cloud provider.") {
+                    detail: model.modelInfo.map { $0.streaming ? "\($0.model) (streaming)" : $0.model }
+                        ?? "Choose a local model to run on this Mac, or add an API key for a cloud provider.") {
                     if model.terminalTask != nil {
                         Button("Open Terminal") { model.returnToPicker() }
                     } else {

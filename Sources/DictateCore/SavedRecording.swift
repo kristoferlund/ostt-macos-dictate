@@ -1,7 +1,7 @@
 import Foundation
 
 /// Retrying the same persisted audio must not revive a cancelled operation.
-public struct RecordingAttempt: Equatable {
+public struct RecordingAttempt: Equatable, Sendable {
     public let recording: UUID
     private let generation = UUID()
 
@@ -33,7 +33,9 @@ public struct SavedRecording: Codable, Identifiable, Equatable {
     }
 
     public func save(in root: URL) throws {
-        try JSONEncoder().encode(self).write(to: directory(in: root).appendingPathComponent("retry.json"), options: .atomic)
+        let path = directory(in: root).appendingPathComponent("retry.json")
+        try JSONEncoder().encode(self).write(to: path, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     }
 
     public func discard(in root: URL) throws {

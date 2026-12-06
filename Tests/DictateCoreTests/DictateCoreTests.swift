@@ -98,6 +98,89 @@ import Testing
         #expect(pastedText("Hello\nthere\r\n") == "Hello\nthere")
         #expect(pastedText("  indented\n\n") == "  indented")
     }
+
+    @Test func currentModelParsesJsonAndLegacyOutput() throws {
+        let json = """
+        {"model":"parakeet/parakeet-tdt-0.6b-v3","provider":"parakeet","model_id":"parakeet-tdt-0.6b-v3","local":true,"streaming":true}
+        """
+        let streaming = try #require(CurrentModel.parse(json))
+        #expect(streaming.model == "parakeet/parakeet-tdt-0.6b-v3")
+        #expect(streaming.local)
+        #expect(streaming.streaming)
+
+        let legacyLocal = try #require(CurrentModel.parse("whisper/turbo\n"))
+        #expect(legacyLocal.local)
+        #expect(!legacyLocal.streaming)
+
+        let legacyCloud = try #require(CurrentModel.parse("openai/gpt-4o-transcribe\n"))
+        #expect(!legacyCloud.local)
+        #expect(!legacyCloud.streaming)
+
+        #expect(CurrentModel.parse("No model selected.\n") == nil)
+    }
+
+    @Test func processActionDecodesPromptInArgs() throws {
+        let json = """
+        [{"id":"safe","name":"Safe","images":true,"prompt_in_args":false},
+         {"id":"leaky","name":"Leaky","images":false,"prompt_in_args":true}]
+        """
+        let actions = try JSONDecoder().decode([ProcessAction].self, from: Data(json.utf8))
+        #expect(actions.map(\.promptInArgs) == [false, true])
+    }
+
+    @Test func structuredErrorsAndNotificationSanitization() {
+        let jsonErr = """
+        warning: something noisy
+        {"error":{"kind":"provider_error","message":"Transcription failed","causes":["API error (status 401): {\\"secret\\":\\"tok\\"}","https://api.example.com/v1?key=123"]}}
+        """
+        let parsed = parseOsttError(jsonErr)
+        #expect(parsed.kind == .providerError)
+        #expect(osttNotificationMessage(jsonErr) == "Transcription failed: API error (status 401). See ostt logs for details.")
+
+        let urlErr = "Request to https://api.example.com/transcribe?token=abc failed\nsecond line body"
+        #expect(notificationSafeError(urlErr) == "Request to [url redacted] failed")
+
+        let procErr = """
+        {"error":{"kind":"process_failed","message":"Processing failed for action 'clean'","causes":["claude-code failed (exit code 1):","private transcript stderr"]}}
+        """
+        #expect(osttProcessingCause(procErr) == "claude-code failed (exit code 1). See ostt logs for details.")
+    }
+
+    @Test func streamEventsParsePartialAndFinal() {
+        let partial = StreamEvent.parse(line: #"{"event":"partial","committed":"Hej","tentative":" du"}"#)
+        #expect(partial == .partial(committed: "Hej", tentative: " du"))
+
+        let finalLine = #"{"event":"final","text":"Hej du.","raw_text":"hej du","process":{"action":"clean","status":"ok","error":null}}"#
+        let final = StreamEvent.parse(line: finalLine)
+        #expect(final == .final(TranscriptionOutput(
+            text: "Hej du.",
+            rawText: "hej du",
+            process: ProcessOutcome(action: "clean", status: "ok", error: nil)
+        )))
+
+        #expect(StreamEvent.parse(line: "not json") == nil)
+    }
+
+    @Test func daemonStatusParsesRunningMismatchAndService() {
+        let out = """
+        Status:  running
+        PID:     1234
+        Socket:  /tmp/ostt.sock
+        Model:   turbo (active: parakeet-v3)
+        Service: installed (/Users/me/Library/LaunchAgents/com.ostt.daemon.plist)
+        """
+        let status = DaemonStatus.parse(out)
+        #expect(status.running)
+        #expect(status.model == "turbo")
+        #expect(status.mismatch)
+        #expect(status.serviceInstalled)
+
+        let stopped = DaemonStatus.parse("Status:  stopped\nModel:   (none)\nService: not installed\n")
+        #expect(!stopped.running)
+        #expect(stopped.model == nil)
+        #expect(!stopped.mismatch)
+        #expect(!stopped.serviceInstalled)
+    }
 }
 
 @Suite struct ActionTemplateTests {
