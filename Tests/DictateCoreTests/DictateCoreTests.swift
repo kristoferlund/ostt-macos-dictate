@@ -144,6 +144,13 @@ import Testing
         {"error":{"kind":"process_failed","message":"Processing failed for action 'clean'","causes":["claude-code failed (exit code 1):","private transcript stderr"]}}
         """
         #expect(osttProcessingCause(procErr) == "claude-code failed (exit code 1). See ostt logs for details.")
+
+        #expect(notificationSafeError("claude-code failed: raw model output with transcript")
+                == "claude-code failed. See ostt logs for details.")
+        #expect(notificationSafeError("Berget realtime transcription failed: {\"error\":\"raw\"}")
+                == "Berget realtime transcription failed. See ostt logs for details.")
+        #expect(notificationSafeError("Transcription failed: Model 'turbo' is not downloaded.")
+                == "Transcription failed: Model 'turbo' is not downloaded.")
     }
 
     @Test func streamEventsParsePartialAndFinal() {

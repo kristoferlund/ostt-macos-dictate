@@ -12,8 +12,13 @@ final class OsttClient {
     private var cachedCapabilitiesFor: String?
     private var cachedSupportsStreaming = false
     private var cachedSupportsJsonTranscribe = false
+
+    // Serialized, coalesced daemon sync state (never cancels an in-flight start).
     private var daemonStartedByApp = false
-    private var daemonSyncTask: Task<Void, Never>?
+    private var daemonStartInFlight = false
+    private var daemonSyncRunning = false
+    private var pendingDaemonModel: CurrentModel??
+    private var lastSyncedDaemonModel: CurrentModel??
 
     private let helperDirectory: String? = Bundle.main.bundleURL.pathExtension == "app"
         ? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path : nil
@@ -95,14 +100,16 @@ final class OsttClient {
 
     /// Probes `ostt transcribe --help` once per executable to detect `--stream`
     /// and `--format` support while remaining compatible with OSTT 0.0.35.
+    /// Transient probe failures are not cached.
     func transcribeCapabilities() async -> (streaming: Bool, json: Bool) {
         guard let executable else { return (false, false) }
         if cachedCapabilitiesFor == executable {
             return (cachedSupportsStreaming, cachedSupportsJsonTranscribe)
         }
         let help = await run(["transcribe", "--help"], timeout: 3)
-        let supportsStream = help.status == 0 && help.stdout.contains("--stream")
-        let supportsJson = help.status == 0 && help.stdout.contains("--format")
+        guard help.status == 0 else { return (false, false) }
+        let supportsStream = help.stdout.contains("--stream")
+        let supportsJson = help.stdout.contains("--format")
         cachedCapabilitiesFor = executable
         cachedSupportsStreaming = supportsStream
         cachedSupportsJsonTranscribe = supportsJson
@@ -128,7 +135,7 @@ final class OsttClient {
     /// The models OSTT lists for an agent; empty for one it cannot list.
     func models(_ agent: String) async throws -> [String] {
         // Longer than OSTT gives the agent, so its own error comes through.
-        let result = await run(["agent", "models", agent], timeout: 20)
+        let result = await run(["agent", "models", "--", agent], timeout: 20)
         guard result.status == 0 else {
             throw Failure(osttNotificationMessage(result.stderr, fallback: "OSTT could not list the agent's models."))
         }
@@ -138,43 +145,66 @@ final class OsttClient {
     /// Keeps the local model daemon warm when a local model is selected and no
     /// user-installed launchd service is managing it, so streaming and local
     /// dictation start in < 1 ms instead of reloading model weights per press.
+    /// Coalesces rapid calls (e.g. Setup polling) without cancelling in-flight starts.
     func syncDaemon(for model: CurrentModel?) {
-        daemonSyncTask?.cancel()
-        daemonSyncTask = Task { [weak self] in
+        if let lastSynced = lastSyncedDaemonModel, lastSynced == model, !daemonSyncRunning {
+            return
+        }
+        pendingDaemonModel = .some(model)
+        guard !daemonSyncRunning else { return }
+        daemonSyncRunning = true
+        Task { [weak self] in
             guard let self else { return }
-            let statusResult = await self.run(["daemon", "status"], timeout: 5)
-            guard !Task.isCancelled, statusResult.status == 0 else { return }
-            let status = DaemonStatus.parse(statusResult.stdout)
-            if status.serviceInstalled {
-                // Respect the user's own launchd service; `ostt model` reloads it.
-                self.daemonStartedByApp = false
-                return
-            }
-            if let model, model.local {
-                if !status.running || (self.daemonStartedByApp && status.mismatch) {
-                    let started = await self.run(["daemon", "start"], timeout: 25)
-                    if !Task.isCancelled && started.status == 0 {
-                        self.daemonStartedByApp = true
-                    }
-                }
-            } else if self.daemonStartedByApp {
-                _ = await self.run(["daemon", "stop"], timeout: 5)
-                self.daemonStartedByApp = false
+            defer { self.daemonSyncRunning = false }
+            while let desired = self.pendingDaemonModel {
+                self.pendingDaemonModel = nil
+                await self.applyDaemonSync(for: desired)
             }
         }
     }
 
-    /// Stops a daemon started by this app on quit so removing the app leaves no
-    /// background processes or orphaned LaunchAgents behind.
-    func stopManagedDaemonSync() {
-        daemonSyncTask?.cancel()
-        daemonSyncTask = nil
-        guard daemonStartedByApp, let executable else { return }
-        daemonStartedByApp = false
-        guard let process = try? Subprocess.launch(executable, ["daemon", "stop"], environment: environment) else {
+    private func applyDaemonSync(for model: CurrentModel?) async {
+        let statusResult = await run(["daemon", "status"], timeout: 5)
+        guard statusResult.status == 0 else { return }
+        let status = DaemonStatus.parse(statusResult.stdout)
+        if status.serviceInstalled {
+            // Respect the user's own launchd service; `ostt model` reloads it.
+            daemonStartedByApp = false
+            lastSyncedDaemonModel = .some(model)
             return
         }
-        process.waitSync(timeout: 2.0)
+        if let model, model.local {
+            if !status.running || (daemonStartedByApp && status.mismatch) {
+                daemonStartInFlight = true
+                let started = await run(["daemon", "start"], timeout: 25)
+                daemonStartInFlight = false
+                if started.status == 0 {
+                    daemonStartedByApp = true
+                    lastSyncedDaemonModel = .some(model)
+                }
+            } else {
+                lastSyncedDaemonModel = .some(model)
+            }
+        } else {
+            if daemonStartedByApp {
+                _ = await run(["daemon", "stop"], timeout: 5)
+                daemonStartedByApp = false
+            }
+            lastSyncedDaemonModel = .some(model)
+        }
+    }
+
+    /// Stops a daemon started (or being started) by this app on quit so removing
+    /// the app leaves no background processes or orphaned LaunchAgents behind.
+    func stopManagedDaemonSync() {
+        pendingDaemonModel = nil
+        guard daemonStartedByApp || daemonStartInFlight, let executable else { return }
+        daemonStartedByApp = false
+        daemonStartInFlight = false
+        // Do not stop if the user installed their own launchd service since last check.
+        let launchAgent = NSHomeDirectory() + "/Library/LaunchAgents/com.ostt.daemon.plist"
+        guard !FileManager.default.fileExists(atPath: launchAgent) else { return }
+        Subprocess.runSyncQuiet(executable, ["daemon", "stop"], environment: environment, timeout: 2.0)
     }
 
     /// The login shell's PATH, with the usual install locations added, as an

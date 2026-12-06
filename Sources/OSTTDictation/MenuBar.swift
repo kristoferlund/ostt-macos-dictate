@@ -124,8 +124,14 @@ final class CardModel: ObservableObject {
             return a != b ? a : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
         Task {
-            selectedModelInfo = try? await OsttClient.shared.currentModelInfo()
-            OsttClient.shared.syncDaemon(for: selectedModelInfo)
+            do {
+                let info = try await OsttClient.shared.currentModelInfo()
+                selectedModelInfo = info
+                OsttClient.shared.syncDaemon(for: info)
+            } catch {
+                // Keep the current daemon running on transient lookup errors.
+                selectedModelInfo = nil
+            }
             do {
                 actions = try await OsttClient.shared.actions()
                 actionsError = nil
@@ -147,6 +153,11 @@ final class CardModel: ObservableObject {
 
     func choose(_ action: String?, for app: String) {
         if let action {
+            // Refuse selecting actions that are broken or pass dictated words in argv.
+            if let found = actions.first(where: { $0.id == action }),
+               found.error != nil || found.promptInArgs {
+                return
+            }
             let screenshot = settings.apps[app]?.screenshot ?? false
             settings.apps[app] = AppSetting(action: action, screenshot: screenshot)
         } else {
@@ -336,12 +347,17 @@ private struct AppRowView: View {
     private var options: some View {
         let setting = model.setting(app.id)
         let current = model.actions.first { $0.id == setting?.action }
+        let usableActions = model.actions.filter { $0.error == nil && !$0.promptInArgs }
+        let currentUnusable = current.flatMap { ($0.error != nil || $0.promptInArgs) ? $0 : nil }
         return VStack(alignment: .leading, spacing: 4) {
             Picker("", selection: Binding(get: { setting?.action ?? "" },
                                           set: { model.choose($0.isEmpty ? nil : $0, for: app.id) })) {
                 Text("Plain transcription").tag("")
-                ForEach(model.actions) { action in
-                    Text(action.error == nil && !action.promptInArgs ? action.name : "\(action.name) (not usable)").tag(action.id)
+                ForEach(usableActions) { action in
+                    Text(action.name).tag(action.id)
+                }
+                if let currentUnusable {
+                    Text("\(currentUnusable.name) (not usable)").tag(currentUnusable.id)
                 }
                 // A setting for an action that is no longer in ostt.toml.
                 if let setting, current == nil {
@@ -351,7 +367,7 @@ private struct AppRowView: View {
             .pickerStyle(.radioGroup)
             .labelsHidden()
 
-            if let setting, let current {
+            if let setting, let current, currentUnusable == nil {
                 Toggle("Send a screenshot of the window", isOn: Binding(get: { setting.screenshot },
                                                                        set: { model.setScreenshot($0, for: app.id) }))
                     .toggleStyle(.checkbox)

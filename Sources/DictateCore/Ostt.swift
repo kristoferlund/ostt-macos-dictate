@@ -377,12 +377,12 @@ public func osttProcessingCause(_ stderr: String, fallback: String = "") -> Stri
     } else if let first = lines.first {
         causeLine = first
     } else {
-        return notificationSafeError(fallback, fallback: fallback)
+        return notificationSafeError(fallback, fallback: "Text actions failed.")
     }
     let cleaned = causeLine.hasSuffix(":")
         ? String(causeLine.dropLast()) + ". See ostt logs for details."
         : causeLine
-    return notificationSafeError(cleaned, fallback: fallback)
+    return notificationSafeError(cleaned, fallback: "Text actions failed.")
 }
 
 /// Sanitizes an error message before displaying it in a notification or tooltip:
@@ -400,6 +400,16 @@ public func notificationSafeError(_ text: String, fallback: String = "Transcript
         options: .regularExpression
     )
 
+    // Skip past an outer "Transcription failed: " wrapper so informative causes
+    // like "Transcription failed: Model not downloaded" are preserved while any
+    // inner provider/agent raw payload is still stripped.
+    let searchStart: String.Index
+    if line.hasPrefix("Transcription failed: ") {
+        searchStart = line.index(line.startIndex, offsetBy: "Transcription failed: ".count)
+    } else {
+        searchStart = line.startIndex
+    }
+
     let payloadPrefixes = [
         "API validation error: ",
         "API error (status ",
@@ -407,9 +417,11 @@ public func notificationSafeError(_ text: String, fallback: String = "Transcript
         "external command failed with status ",
         "failed (exit code ",
         "Command exited with status ",
+        "transcription failed: ",
+        " failed: ",
     ]
     for marker in payloadPrefixes {
-        if let markerRange = line.range(of: marker),
+        if let markerRange = line.range(of: marker, range: searchStart..<line.endIndex),
            let colon = line.range(of: ": ", range: markerRange.lowerBound..<line.endIndex) {
             line = String(line[..<colon.lowerBound]) + ". See ostt logs for details."
             break

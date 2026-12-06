@@ -3,22 +3,32 @@ import DictateCore
 import ScreenCaptureKit
 
 enum Screenshot {
-    /// Captures the currently focused application and its frontmost normal
-    /// window. Returns `nil` unless both the app and window are positively
-    /// identified (fail-closed).
+    /// Captures the currently focused application and its frontmost visible
+    /// normal window. Returns `nil` unless the screen is unlocked, the app and
+    /// window are positively identified, and Accessibility (when granted)
+    /// confirms keyboard focus belongs to that same app (failing closed on
+    /// Spotlight/launchers, password prompts, and lock screen).
     @MainActor
     static func captureFocusTarget() -> FocusTarget? {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              let bundle = app.bundleIdentifier,
-              let windowID = frontWindowID(of: app.processIdentifier) else {
+        if let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+           (session["CGSSessionScreenIsLocked"] as? Bool) == true {
             return nil
         }
-        return FocusTarget(pid: app.processIdentifier, bundleIdentifier: bundle, windowID: windowID)
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let bundle = app.bundleIdentifier else {
+            return nil
+        }
+        let pid = app.processIdentifier
+        if AXIsProcessTrusted() {
+            guard focusedApplicationPID() == pid else { return nil }
+        }
+        guard let windowID = frontWindowID(of: pid) else { return nil }
+        return FocusTarget(pid: pid, bundleIdentifier: bundle, windowID: windowID)
     }
 
     /// Saves `target`'s window as a JPEG at 60%, which keeps small text legible
     /// at a fraction of the PNG size. Verifies that `target` is still focused
-    /// before capturing so a quick app switch cannot capture a different window.
+    /// before capturing and matches PID + bundle ID on the captured window.
     static func captureFrontWindow(of target: FocusTarget, to url: URL) async throws {
         guard CGPreflightScreenCaptureAccess() else {
             // macOS applies a Screen Recording grant when the app next starts.
@@ -29,7 +39,11 @@ enum Screenshot {
             throw Failure("Window changed before the screenshot could be taken.")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let window = content.windows.first(where: { $0.windowID == target.windowID }) else {
+        guard let window = content.windows.first(where: {
+            $0.windowID == target.windowID
+                && $0.owningApplication?.processID == target.pid
+                && $0.owningApplication?.bundleIdentifier == target.bundleIdentifier
+        }) else {
             throw Failure("The window could not be found.")
         }
         let filter = SCContentFilter(desktopIndependentWindow: window)
@@ -46,13 +60,35 @@ enum Screenshot {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    /// The app's frontmost normal window; the window list is in front-to-back order.
+    private static func focusedApplicationPID() -> pid_t? {
+        let systemWide = AXUIElementCreateSystemWide()
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &value)
+        guard status == .success, let element = value, CFGetTypeID(element) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element as! AXUIElement, &pid) == .success, pid > 0 else { return nil }
+        return pid
+    }
+
+    /// The app's frontmost visible normal window (skipping invisible/0x0 helper
+    /// windows common in Electron/Chromium); the window list is front-to-back.
     private static func frontWindowID(of pid: pid_t) -> CGWindowID? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
-        let window = windows.first {
-            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+        for entry in windows {
+            guard (entry[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  (entry[kCGWindowLayer as String] as? Int) == 0,
+                  let alpha = entry[kCGWindowAlpha as String] as? Double, alpha > 0,
+                  let bounds = entry[kCGWindowBounds as String] as? [String: Any],
+                  let width = bounds["Width"] as? Double, width > 1,
+                  let height = bounds["Height"] as? Double, height > 1,
+                  let number = entry[kCGWindowNumber as String] as? CGWindowID else {
+                continue
+            }
+            return number
         }
-        return window?[kCGWindowNumber as String] as? CGWindowID
+        return nil
     }
 }

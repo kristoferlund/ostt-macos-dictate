@@ -97,7 +97,12 @@ enum Paster {
                 guard flushChunk() else { return false }
                 var start = 0
                 while start < units.count {
-                    let end = min(start + 16, units.count)
+                    var end = min(start + 16, units.count)
+                    // Never split a UTF-16 surrogate pair across two CGEvents.
+                    if end < units.count && UTF16.isLeadSurrogate(units[end - 1]) {
+                        end -= 1
+                    }
+                    guard end > start else { return false }
                     guard postUnicode(Array(units[start..<end]), source: source) else { return false }
                     start = end
                 }
@@ -120,7 +125,7 @@ enum Paster {
             event.flags = []
             event.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
             event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: &buffer)
-            event.post(tap: .cghidEventTap)
+            event.post(tap: .cgSessionEventTap)
         }
         return true
     }
@@ -132,7 +137,7 @@ enum Paster {
             }
             event.flags = []
             event.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
-            event.post(tap: .cghidEventTap)
+            event.post(tap: .cgSessionEventTap)
         }
         return true
     }

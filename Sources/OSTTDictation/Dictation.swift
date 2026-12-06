@@ -208,9 +208,43 @@ final class Dictation: ObservableObject {
         if attachment != nil && available == nil {
             Notifier.send("Retrying without a screenshot", "The saved screenshot is no longer available. Your recording is still being transcribed.")
         }
-        let plan = Plan(action: saved.action, attachment: available, useStreaming: false)
         set(.transcribing)
-        Task { await transcribeBatch(plan, target: nil, attempt: currentAttempt, copyOnly: true) }
+        Task {
+            var resolvedAction = saved.action
+            var resolvedAttachment = available
+            if let actionId = saved.action {
+                do {
+                    let actions = try await OsttClient.shared.actions()
+                    guard currentAttempt == self.attempt else { return }
+                    if let action = actions.first(where: { $0.id == actionId }) {
+                        if let error = action.error {
+                            Notifier.send("Retrying without context", notificationSafeError(error))
+                            resolvedAction = nil
+                            resolvedAttachment = nil
+                        } else if action.promptInArgs {
+                            Notifier.send("Retrying without context",
+                                          "'\(action.id)' passes dictated words in command-line arguments, so it is skipped for privacy.")
+                            resolvedAction = nil
+                            resolvedAttachment = nil
+                        } else if resolvedAttachment != nil && !action.images {
+                            resolvedAttachment = nil
+                        }
+                    } else {
+                        Notifier.send("Retrying without context",
+                                      "'\(actionId)' is no longer a processing action in ostt.toml. Retrying as plain dictation.")
+                        resolvedAction = nil
+                        resolvedAttachment = nil
+                    }
+                } catch {
+                    guard currentAttempt == self.attempt else { return }
+                    Notifier.send("Retrying without context", notificationSafeError(error.localizedDescription))
+                    resolvedAction = nil
+                    resolvedAttachment = nil
+                }
+            }
+            let plan = Plan(action: resolvedAction, attachment: resolvedAttachment, useStreaming: false)
+            await transcribeBatch(plan, target: nil, attempt: currentAttempt, copyOnly: true)
+        }
     }
 
     func discardSavedRecording() {
@@ -432,6 +466,7 @@ final class Dictation: ObservableObject {
                     deliverStreamResult(typer: typer, target: target, processNote: cause)
                 } else {
                     set(.idle)
+                    Notifier.send("Processing failed", cause)
                 }
                 saveForRetry(plan, session: session, message: "Text actions failed. \(cause)", notify: false)
 
@@ -469,11 +504,13 @@ final class Dictation: ObservableObject {
                     Notifier.send("Processing failed, typed as heard", processNote)
                 }
             } else {
-                deliverText(suffix, target: target, copyOnly: false, processNote: processNote)
+                deliverText(suffix, target: target, copyOnly: false, processNote: processNote,
+                            clipboardFallbackText: typer.finalText)
             }
 
         case .pasteSuffix(let suffix):
-            deliverText(suffix, target: target, copyOnly: false, processNote: processNote)
+            deliverText(suffix, target: target, copyOnly: false, processNote: processNote,
+                        clipboardFallbackText: typer.finalText)
 
         case .clipboardFocusChanged(let fullText):
             set(.idle)
@@ -595,14 +632,22 @@ final class Dictation: ObservableObject {
 
     /// Delivers `text` with fail-closed focus verification: only pastes
     /// automatically when Accessibility is granted AND the active window
-    /// positively matches `target`; otherwise copies to clipboard and notifies.
-    private func deliverText(_ text: String, target: FocusTarget?, copyOnly: Bool, processNote: String?) {
+    /// positively matches `target`; otherwise copies `clipboardFallbackText ?? text`
+    /// to clipboard and notifies.
+    private func deliverText(
+        _ text: String,
+        target: FocusTarget?,
+        copyOnly: Bool,
+        processNote: String?,
+        clipboardFallbackText: String? = nil
+    ) {
         set(.idle)
         guard !text.isEmpty else { return }
+        let fallbackText = clipboardFallbackText ?? text
 
         if copyOnly {
             copyWithNotification(
-                text,
+                fallbackText,
                 title: processNote == nil ? "Transcription copied" : "Processing failed, copied to clipboard",
                 detail: "Your saved dictation is on the clipboard. Paste it where you want it.",
                 processNote: processNote
@@ -612,7 +657,7 @@ final class Dictation: ObservableObject {
 
         guard Permission.accessibility.granted else {
             copyWithNotification(
-                text,
+                fallbackText,
                 title: processNote == nil ? "Transcription copied" : "Processing failed, copied to clipboard",
                 detail: "OSTT Dictation needs Accessibility to paste. The text is on the clipboard.",
                 processNote: processNote
@@ -629,7 +674,7 @@ final class Dictation: ObservableObject {
                 }
             } else {
                 copyWithNotification(
-                    text,
+                    fallbackText,
                     title: processNote == nil ? "Could not paste — copied to clipboard" : "Processing failed, copied to clipboard",
                     detail: "Paste with ⌘V.",
                     processNote: processNote
@@ -638,7 +683,7 @@ final class Dictation: ObservableObject {
 
         case .changed:
             copyWithNotification(
-                text,
+                fallbackText,
                 title: processNote == nil ? "Window changed — copied to clipboard" : "Processing failed, copied to clipboard",
                 detail: "Switch back and paste with ⌘V.",
                 processNote: processNote
@@ -646,7 +691,7 @@ final class Dictation: ObservableObject {
 
         case .unverified:
             copyWithNotification(
-                text,
+                fallbackText,
                 title: processNote == nil ? "Could not verify active window — copied to clipboard" : "Processing failed, copied to clipboard",
                 detail: "Paste with ⌘V.",
                 processNote: processNote
