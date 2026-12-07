@@ -5,12 +5,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = Settings()
     private lazy var dictation = Dictation(settings: settings)
     private lazy var hotkeys = Hotkeys(dictation: dictation, settings: settings)
+    private let updater = Updater()
     private lazy var setup = SetupWindow(settings: settings, hotkeys: hotkeys) { [weak self] in self?.menuBar?.show(self?.dictation.phase ?? .idle) }
     private var menuBar: MenuBar?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         TerminalSetupSession.cleanupStaleSessions()
-        menuBar = MenuBar(dictation: dictation, settings: settings) { [weak self] in
+        menuBar = MenuBar(dictation: dictation, settings: settings, updater: updater) { [weak self] in
             self?.setup.show()
         }
         dictation.onPhaseChange = { [weak self] phase in
@@ -19,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dictation.needsSetup = { [weak self] in self?.setup.show() }
         hotkeys.install()
+        updater.start()
         Task {
             await setup.refresh()
             if !settings.setupSeen || !setup.ready {
