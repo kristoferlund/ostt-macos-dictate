@@ -180,8 +180,11 @@ settings (gear), and quit the app (power).
 
 ## Update
 
-Download the newest DMG from [Releases](https://github.com/kristoferlund/ostt-macos-dictate/releases)
-and replace the app in Applications. The app does not check for updates yet.
+When a new version is available, a dot appears on the microphone in the menu
+bar, and the card offers **Download…**, which opens the release. Replace the app
+in Applications with the one in the new DMG. The app checks GitHub's list of
+releases a minute after it starts, then every six hours; it sends nothing but
+the request.
 
 OSTT itself updates through the way you installed it: run the installer again
 (`curl -fsSL https://ostt.ai/install | bash`), or `brew upgrade ostt`. Setup
@@ -210,6 +213,7 @@ OSTT itself stays installed, and so do the `ghostwriter` and `clean` actions in
 | `OsttClient.swift`, `Subprocess.swift` | Finding and running the OSTT CLI, each run in its own process group |
 | `MenuBar.swift`, `Setup.swift` | The menu bar icon and card, and the setup window |
 | `MediaPause.swift` | Pausing and resuming the Now Playing app through the bundled mediaremote-adapter |
+| `Updater.swift` | The check for a newer release |
 | `ContextSetup.swift`, `Screenshot.swift` | Writing the processing actions to `ostt.toml`, and the window screenshot |
 | `Sources/DictateCore` | What can be tested without macOS UI: parsing OSTT's output, the action templates, streaming and focus logic, saved recordings |
 

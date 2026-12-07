@@ -268,6 +268,29 @@ import Testing
     }
 }
 
+@Suite struct UpdateCheckTests {
+    private func releases(_ entries: [(String, Bool)]) -> Data {
+        let items = entries.map { tag, draft in
+            #"{"tag_name":"\#(tag)","html_url":"https://github.com/o/r/releases/tag/\#(tag)","draft":\#(draft)}"#
+        }
+        return Data("[\(items.joined(separator: ","))]".utf8)
+    }
+
+    @Test func findsTheNewestReleaseAboveTheCurrentVersion() throws {
+        let json = releases([("v0.2.4", false), ("v0.2.6", false), ("v0.2.5", false)])
+        let update = try #require(UpdateCheck.newer(in: json, than: Version("0.2.5")!))
+        #expect(update.version.description == "0.2.6")
+        #expect(update.page.absoluteString == "https://github.com/o/r/releases/tag/v0.2.6")
+    }
+
+    @Test func nothingWhenCurrentDraftOrUnreadable() {
+        #expect(UpdateCheck.newer(in: releases([("v0.2.5", false)]), than: Version("0.2.5")!) == nil)
+        #expect(UpdateCheck.newer(in: releases([("v0.3.0", true)]), than: Version("0.2.5")!) == nil)
+        #expect(UpdateCheck.newer(in: releases([("nightly", false)]), than: Version("0.2.5")!) == nil)
+        #expect(UpdateCheck.newer(in: Data("not json".utf8), than: Version("0.2.5")!) == nil)
+    }
+}
+
 @Suite struct NowPlayingTests {
     @Test func readsThePlayingFlag() {
         #expect(NowPlaying.isPlaying(#"{"bundleIdentifier":"com.spotify.client","playing":true,"title":"x"}"#))
