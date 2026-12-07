@@ -272,7 +272,7 @@ final class SetupModel: ObservableObject {
             editing = false
             saveResult = adding
                 ? "Added. Choose the apps that use them from the microphone in the menu bar."
-                : "Saved."
+                : nil
         } catch {
             saveResult = error.localizedDescription
         }
@@ -440,9 +440,6 @@ struct SetupView: View {
             }
 
             HStack {
-                Text("OSTT Dictation keeps running in the menu bar.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Done") {
                     model.stop()
@@ -538,10 +535,9 @@ struct SetupView: View {
     private var modelDetail: String {
         if let name = model.installing { return "Installing \(name)…" }
         if let current = model.modelInfo {
-            let label = current.streaming ? "\(current.model) (streaming)" : current.model
-            return "\(label)\nRun ostt model in Terminal to choose or configure a model."
+            return current.streaming ? "\(current.model) (streaming)" : current.model
         }
-        return "Choose a local model, or select Other Model to open ostt model in Terminal."
+        return "Select a transcription model to get started."
     }
 
     private func preset(_ name: String, _ id: String, _ detail: String) -> some View {
