@@ -90,13 +90,12 @@ final class Dictation: ObservableObject {
             needsSetup?()
             return
         }
-        // Capture the focused window BEFORE anything of this app shows.
-        // Include our own Setup window for the "Try dictation" box, while
-        // excluding ourselves from per-app context actions/screenshots.
+        // Capture the focused window BEFORE anything of this app shows, and
+        // leave ourselves out of per-app context actions and screenshots.
         let focusTarget = Screenshot.captureFocusTarget()
-        let contextApp = SetupWindow.focusedTestEditor == nil ? NSWorkspace.shared.frontmostApplication.flatMap {
+        let contextApp = NSWorkspace.shared.frontmostApplication.flatMap {
             $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0
-        } : nil
+        }
 
         let recording = SavedRecording()
         let recorder = Recorder()
