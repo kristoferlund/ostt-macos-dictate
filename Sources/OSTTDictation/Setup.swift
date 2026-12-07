@@ -435,6 +435,7 @@ struct SetupView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.headline).padding(.top, 8)
             VStack(alignment: .leading, spacing: 0) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .background(RoundedRectangle(cornerRadius: 8).fill(.primary.opacity(0.04)))
         }
