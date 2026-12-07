@@ -1,6 +1,6 @@
 import Foundation
 
-/// Retrying the same persisted audio must not revive a cancelled operation.
+/// One dictation's attempt, so work for a cancelled one is dropped.
 public struct RecordingAttempt: Equatable, Sendable {
     public let recording: UUID
     private let generation = UUID()
@@ -8,8 +8,9 @@ public struct RecordingAttempt: Equatable, Sendable {
     public init(recording: UUID) { self.recording = recording }
 }
 
-/// Media paths are derived from a UUID, never shared across dictations. The
-/// optional manifest remembers how to retry a failed transcription after restart.
+/// A dictation's recording folder. Media paths are derived from a UUID, never
+/// shared across dictations. A failed transcription is kept with a manifest
+/// (its action and screenshot) until it is pruned.
 public struct SavedRecording: Codable, Identifiable, Equatable {
     public let id: UUID
     public let createdAt: Date

@@ -96,8 +96,7 @@ final class CardModel: ObservableObject {
     @Published var actionsError: String?
     @Published var expanded: String?
     @Published var actionsLoaded = false
-    @Published var selectedModelInfo: CurrentModel?
-    var selectedModel: String? { selectedModelInfo?.model }
+    @Published var selectedModel: String?
     private var forwarding: [AnyCancellable] = []
 
     init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
@@ -105,10 +104,11 @@ final class CardModel: ObservableObject {
         self.settings = settings
         self.hotkeys = hotkeys
         self.showSetup = showSetup
-        // The card redraws when either changes.
+        // The card redraws when the settings or the dictation's phase change,
+        // not on every input level while recording.
         forwarding = [
             settings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
-            dictation.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
+            dictation.$phase.sink { [weak self] _ in self?.objectWillChange.send() },
         ]
     }
 
@@ -144,11 +144,11 @@ final class CardModel: ObservableObject {
             await OsttClient.shared.prepare()
             do {
                 let info = try await OsttClient.shared.currentModelInfo()
-                selectedModelInfo = info
+                selectedModel = info?.model
                 OsttClient.shared.syncDaemon(for: info)
             } catch {
                 // Keep the current daemon running on transient lookup errors.
-                selectedModelInfo = nil
+                selectedModel = nil
             }
             do {
                 actions = try await OsttClient.shared.actions()

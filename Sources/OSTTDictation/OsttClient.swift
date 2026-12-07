@@ -9,10 +9,8 @@ final class OsttClient {
     private(set) var environment = ProcessInfo.processInfo.environment
     private(set) var executable: String?
     private var loginPathTask: Task<String, Never>?
-    private var cachedCapabilitiesFor: String?
-    private var cachedModificationDate: Date?
-    private var cachedSupportsStreaming = false
-    private var cachedSupportsJsonTranscribe = false
+    /// What `transcribe --help` showed, for this executable as last modified.
+    private var capabilities: (executable: String, modified: Date, streaming: Bool, json: Bool)?
 
     // Serialized, coalesced daemon sync state (never cancels an in-flight start).
     private var daemonStartedByApp = false
@@ -33,11 +31,7 @@ final class OsttClient {
     func locate() {
         let previous = executable
         executable = Runtime.executable(home: NSHomeDirectory(), path: environment["PATH"] ?? "")
-        if executable != previous {
-            cachedCapabilitiesFor = nil
-            cachedSupportsStreaming = false
-            cachedSupportsJsonTranscribe = false
-        }
+        if executable != previous { capabilities = nil }
     }
 
     func run(_ arguments: [String], timeout: TimeInterval = 10, configHome: String? = nil) async -> CommandResult {
@@ -59,11 +53,6 @@ final class OsttClient {
         return try StreamingSubprocess.launch(executable, arguments, environment: environment)
     }
 
-    func version() async -> Version? {
-        let result = await run(["--version"], timeout: 5)
-        return result.status == 0 ? Version(result.stdout) : nil
-    }
-
     /// Queries the currently selected model, preferring `ostt model current --format json`
     /// so we also learn whether it is local and supports streaming in one call,
     /// with fallback to plain `ostt model current` for older OSTT releases (0.0.35).
@@ -83,11 +72,7 @@ final class OsttClient {
         if parsed.kind == .noModelSelected {
             return nil
         }
-        throw Failure(notificationSafeError(parsed.fullMessage, fallback: "Could not read the transcription model."))
-    }
-
-    func currentModel() async throws -> String? {
-        try await currentModelInfo()?.model
+        throw Failure(osttNotificationMessage(jsonResult.stderr, fallback: "Could not read the transcription model."))
     }
 
     /// Probes `ostt transcribe --help` once per executable to detect `--stream`
@@ -99,17 +84,14 @@ final class OsttClient {
         // app is running. Re-probe when that happens, even at the same path.
         let binary = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
         let modified = try? binary.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        if cachedCapabilitiesFor == executable, let modified, modified == cachedModificationDate {
-            return (cachedSupportsStreaming, cachedSupportsJsonTranscribe)
+        if let cached = capabilities, cached.executable == executable, cached.modified == modified {
+            return (cached.streaming, cached.json)
         }
         let help = await run(["transcribe", "--help"], timeout: 3)
         guard help.status == 0 else { return (false, false) }
         let supportsStream = help.stdout.contains("--stream")
         let supportsJson = help.stdout.contains("--format")
-        cachedCapabilitiesFor = executable
-        cachedModificationDate = modified
-        cachedSupportsStreaming = supportsStream
-        cachedSupportsJsonTranscribe = supportsJson
+        if let modified { capabilities = (executable, modified, supportsStream, supportsJson) }
         return (supportsStream, supportsJson)
     }
 
