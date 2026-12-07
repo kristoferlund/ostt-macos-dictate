@@ -15,8 +15,8 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     /// transient popover in a menu bar app does not always notice.
     private var outsideClickMonitor: Any?
 
-    init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
-        card = CardModel(dictation: dictation, settings: settings, hotkeys: hotkeys, showSetup: showSetup)
+    init(dictation: Dictation, settings: Settings, showSetup: @escaping () -> Void) {
+        card = CardModel(dictation: dictation, settings: settings, showSetup: showSetup)
         super.init()
         popover.behavior = .transient
         popover.delegate = self
@@ -88,7 +88,6 @@ struct AppRow: Identifiable {
 final class CardModel: ObservableObject {
     let dictation: Dictation
     let settings: Settings
-    let hotkeys: Hotkeys
     let showSetup: () -> Void
 
     @Published var apps: [AppRow] = []
@@ -99,10 +98,9 @@ final class CardModel: ObservableObject {
     @Published var selectedModel: String?
     private var forwarding: [AnyCancellable] = []
 
-    init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
+    init(dictation: Dictation, settings: Settings, showSetup: @escaping () -> Void) {
         self.dictation = dictation
         self.settings = settings
-        self.hotkeys = hotkeys
         self.showSetup = showSetup
         // The card redraws when the settings or the dictation's phase change,
         // not on every input level while recording.
@@ -210,11 +208,6 @@ struct CardView: View {
             }
             appsSection
             Divider()
-            KeysSection(settings: model.settings, hotkeys: model.hotkeys)
-                .padding(12)
-            Divider()
-            liveTypingSection
-            Divider()
             footer
         }
         .frame(width: 340)
@@ -280,30 +273,13 @@ struct CardView: View {
         .padding(.bottom, 8)
     }
 
-    private var liveTypingSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("Live typing", isOn: Binding(get: { model.settings.liveTyping },
-                                                set: { model.settings.liveTyping = $0 }))
-                .toggleStyle(.checkbox)
-            Text("Types words as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up if you return.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-    }
-
     private var footer: some View {
         HStack {
-            Toggle("Start at login", isOn: Binding(get: { model.settings.openAtLogin },
-                                                  set: { model.settings.openAtLogin = $0 }))
-                .toggleStyle(.checkbox)
-                .help("Start OSTT Dictation in the menu bar when you sign in to your Mac.")
             Spacer()
             footerButton("questionmark.circle", "Help: open the OSTT docs in your browser") {
                 NSWorkspace.shared.open(URL(string: "https://ostt.ai/guide/getting-started")!)
             }
-            footerButton("gearshape", "Setup") { model.showSetup() }
+            footerButton("gearshape", "Setup and settings") { model.showSetup() }
             footerButton("power", "Quit OSTT Dictation") { NSApp.terminate(nil) }
         }
         .padding(12)

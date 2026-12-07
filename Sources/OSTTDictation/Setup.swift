@@ -9,9 +9,13 @@ import SwiftUI
 final class SetupWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model: SetupModel
+    private let settings: Settings
+    private let hotkeys: Hotkeys
 
-    init(onChange: @escaping () -> Void) {
+    init(settings: Settings, hotkeys: Hotkeys, onChange: @escaping () -> Void) {
         model = SetupModel(onChange: onChange)
+        self.settings = settings
+        self.hotkeys = hotkeys
         super.init()
         model.onPickerReturn = { [weak self] in
             guard let window = self?.window, window.isVisible else { return }
@@ -33,12 +37,9 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             window.identifier = Self.windowID
             window.isReleasedWhenClosed = false
             window.delegate = self
-            let controller = NSHostingController(rootView: SetupView(model: model) { [weak window] in
+            let controller = NSHostingController(rootView: SetupView(model: model, settings: settings, hotkeys: hotkeys) { [weak window] in
                 window?.close()
             })
-            // The window follows the content's height, which changes while a
-            // model downloads or the agent form is open.
-            controller.sizingOptions = .preferredContentSize
             window.contentViewController = controller
             window.setContentSize(controller.view.fittingSize)
             window.center()
@@ -342,6 +343,8 @@ final class SetupModel: ObservableObject {
 
 struct SetupView: View {
     @ObservedObject var model: SetupModel
+    @ObservedObject var settings: Settings
+    let hotkeys: Hotkeys
     let close: () -> Void
 
     var body: some View {
@@ -355,46 +358,63 @@ struct SetupView: View {
                 }
             }
 
-            VStack(spacing: 0) {
-                engineProblem
-                modelRow
-                ForEach(Permission.allCases.filter(\.required)) { permission in
-                    Divider()
-                    Row(done: model.permissions[permission] == true,
-                        title: permission.title, detail: permission.guidance) {
-                        if model.permissions[permission] != true {
-                            Button(permission.actionTitle) { permission.request() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    section("Get started") {
+                        cliRow
+                        Divider()
+                        modelRow
+                        ForEach(Permission.allCases.filter(\.required)) { permission in
+                            Divider()
+                            Row(done: model.permissions[permission] == true,
+                                title: permission.title, detail: permission.guidance) {
+                                if model.permissions[permission] != true {
+                                    Button(permission.actionTitle) { permission.request() }
+                                }
+                            }
                         }
                     }
-                }
-            }
-            .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 8).fill(.primary.opacity(0.04)))
 
-            Text("Optional").font(.headline)
-            VStack(spacing: 0) {
-                actionsRow
-                Divider()
-                Row(done: model.permissions[.screenRecording] == true,
-                    title: Permission.screenRecording.title, detail: Permission.screenRecording.purpose) {
-                    if model.permissions[.screenRecording] == true {
-                        Button("Open Settings…") { Permission.screenRecording.openSettings() }
-                    } else {
-                        Button(Permission.screenRecording.actionTitle) {
-                            model.screenRecordingRequested = true
-                            Permission.screenRecording.request()
+                    section("Dictation keys") {
+                        KeysSection(settings: settings, hotkeys: hotkeys)
+                            .padding(.vertical, 12)
+                    }
+
+                    section("Typing") {
+                        SettingToggle(title: "Live typing",
+                                      detail: "Types words as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up if you return.",
+                                      isOn: $settings.liveTyping)
+                    }
+
+                    section("Context-aware dictation") {
+                        actionsRow
+                        Divider()
+                        Row(done: nil, title: Permission.screenRecording.title, detail: Permission.screenRecording.purpose) {
+                            if model.permissions[.screenRecording] == true {
+                                Button("Open Settings…") { Permission.screenRecording.openSettings() }
+                            } else {
+                                Button(Permission.screenRecording.actionTitle) {
+                                    model.screenRecordingRequested = true
+                                    Permission.screenRecording.request()
+                                }
+                            }
+                        }
+                        if model.screenRecordingRequested {
+                            Text("After allowing Screen Recording, quit and reopen OSTT Dictation if macOS asks you to.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.bottom, 10)
                         }
                     }
+
+                    section("General") {
+                        SettingToggle(title: "Start at login",
+                                      detail: "Start OSTT Dictation in the menu bar when you sign in to your Mac.",
+                                      isOn: Binding(get: { settings.openAtLogin }, set: { settings.openAtLogin = $0 }))
+                    }
                 }
-                if model.screenRecordingRequested {
-                    Text("After allowing Screen Recording, quit and reopen OSTT Dictation if macOS asks you to.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 10)
-                }
+                .padding(.trailing, 4)
             }
-            .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 8).fill(.primary.opacity(0.04)))
 
             HStack {
                 Spacer()
@@ -407,24 +427,34 @@ struct SetupView: View {
             }
         }
         .padding(20)
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 540, height: 680)
     }
 
-    @ViewBuilder private var engineProblem: some View {
+    /// A titled card of rows.
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline).padding(.top, 8)
+            VStack(alignment: .leading, spacing: 0) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .background(RoundedRectangle(cornerRadius: 8).fill(.primary.opacity(0.04)))
+        }
+    }
+
+    @ViewBuilder private var cliRow: some View {
         switch model.ostt {
         case .checking:
-            HStack(spacing: 8) {
+            Row(done: false, title: "OSTT command-line app", detail: "Checking…") {
                 ProgressView().controlSize(.small)
-                Text("Getting ready…").foregroundStyle(.secondary)
-            }.padding(.vertical, 10)
+            }
         case .missing:
             installerRow("OSTT Dictation uses the OSTT command-line app. Install it in Terminal to continue.", button: "Install OSTT…")
         case .old(let version):
             installerRow("OSTT \(version) is installed. Dictation needs version \(Version.required) or later.", button: "Update OSTT…")
         case .broken(let message):
             installerRow(message, button: "Reinstall OSTT…")
-        case .ready: EmptyView()
+        case .ready(let version):
+            Row(done: true, title: "OSTT command-line app", detail: "OSTT \(version) is installed.") { EmptyView() }
         }
     }
 
@@ -476,7 +506,7 @@ struct SetupView: View {
             }
             .padding(.bottom, 10)
         } else {
-            EmptyView()
+            Row(done: false, title: "Transcription model", detail: "Install the OSTT command-line app first.") { EmptyView() }
         }
     }
 
@@ -495,7 +525,7 @@ struct SetupView: View {
     @ViewBuilder private var actionsRow: some View {
         let missing = model.missingActions
         if case .ready = model.ostt, model.model != nil {
-            Row(done: missing.isEmpty, title: "Context-aware dictation", detail: actionsDetail) {
+            Row(done: nil, title: "Text actions", detail: actionsDetail) {
                 if missing.isEmpty && !model.managedActions.isEmpty && !model.editing {
                     Button("Change…") { Task { await model.edit() } }
                 }
@@ -510,7 +540,7 @@ struct SetupView: View {
                     .padding(.bottom, 10)
             }
         } else {
-            Row(done: false, title: "Context-aware dictation", detail: "Choose a transcription model first. Plain dictation works without these options.") {
+            Row(done: nil, title: "Text actions", detail: "Choose a transcription model first. Plain dictation works without these options.") {
                 EmptyView()
             }
         }
@@ -582,23 +612,45 @@ struct SetupView: View {
     }
 }
 
+/// A step with a check mark when `done` is set, or a setting without one.
 private struct Row<Accessory: View>: View {
-    let done: Bool
+    let done: Bool?
     let title: String
     let detail: String
     @ViewBuilder let accessory: () -> Accessory
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .font(.title3)
-                .foregroundStyle(done ? Color.green : Color.secondary)
+            if let done {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(done ? Color.green : Color.secondary)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.medium))
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             accessory()
+        }
+        .padding(.vertical, 10)
+    }
+}
+
+/// A setting that is on or off, with what it does underneath.
+private struct SettingToggle: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.medium))
+                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Toggle(title, isOn: $isOn).toggleStyle(.switch).labelsHidden()
         }
         .padding(.vertical, 10)
     }
