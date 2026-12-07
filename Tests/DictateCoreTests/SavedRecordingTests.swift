@@ -41,4 +41,45 @@ import Testing
         #expect(recovered.action == nil)
         #expect(!recovered.hasScreenshot)
     }
+
+    @Test func pruneDropsOldRecordingsAndFoldersWithoutAudio() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = SavedRecording(createdAt: Date(timeIntervalSince1970: 1), hasScreenshot: true)
+        let recent = SavedRecording(createdAt: Date())
+        for recording in [old, recent] {
+            try recording.prepare(in: root)
+            try Data([1]).write(to: recording.audio(in: root))
+            try Data([2]).write(to: recording.screenshot(in: root))
+            try recording.save(in: root)
+        }
+        let orphan = SavedRecording()
+        try orphan.prepare(in: root)
+        try Data([3]).write(to: orphan.screenshot(in: root))
+        let unrelated = root.appendingPathComponent("notes.txt")
+        try Data([4]).write(to: unrelated)
+
+        SavedRecording.prune(in: root, before: Date().addingTimeInterval(-60))
+
+        #expect(try SavedRecording.recover(in: root) == [recent])
+        #expect(!FileManager.default.fileExists(atPath: old.directory(in: root).path))
+        #expect(!FileManager.default.fileExists(atPath: orphan.directory(in: root).path))
+        #expect(FileManager.default.fileExists(atPath: unrelated.path))
+    }
+
+    @Test func privateDirectoryIsTightenedAndLinksAreRefused() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let loose = root.appendingPathComponent("loose")
+        try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o755])
+        try SavedRecording.preparePrivateDirectory(loose)
+        let mode = try FileManager.default.attributesOfItem(atPath: loose.path)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o700)
+
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: loose)
+        #expect(throws: (any Error).self) { try SavedRecording.preparePrivateDirectory(link) }
+    }
+
 }

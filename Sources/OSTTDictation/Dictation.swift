@@ -55,8 +55,9 @@ final class Dictation: ObservableObject {
         directory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/OSTT Dictation/Recordings", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try SavedRecording.preparePrivateDirectory(directory)
+            // Failed recordings are kept a week, then deleted with their screenshots.
+            SavedRecording.prune(in: directory, before: Date().addingTimeInterval(-7 * 24 * 60 * 60))
             savedRecordings = try SavedRecording.recover(in: directory)
         } catch {
             phase = .failed("Could not open saved recordings: \(error.localizedDescription)")
@@ -297,8 +298,7 @@ final class Dictation: ObservableObject {
 
         var plan = Plan(action: nil, attachment: nil, useStreaming: useStreaming)
         if let app, let bundle = app.bundleIdentifier, let setting = settings.apps[bundle] {
-            let name = app.localizedName ?? bundle
-            let resolved = await resolveAction(setting: setting, appName: name, target: target, session: session, attempt: attempt)
+            let resolved = await resolveAction(setting: setting, target: target, session: session, attempt: attempt)
             guard !Task.isCancelled, attempt == self.attempt else { return nil }
             plan.action = resolved.action
             plan.attachment = resolved.attachment
@@ -315,7 +315,6 @@ final class Dictation: ObservableObject {
 
     private func resolveAction(
         setting: AppSetting,
-        appName: String,
         target: FocusTarget?,
         session: UUID,
         attempt: RecordingAttempt
@@ -331,7 +330,7 @@ final class Dictation: ObservableObject {
         guard !Task.isCancelled, attempt == self.attempt else { return (nil, nil) }
         guard let action = actions.first(where: { $0.id == setting.action }) else {
             Notifier.send("Dictating without context",
-                          "\(appName) is set to '\(setting.action)', which is not a processing action in ostt.toml.")
+                          "This app is set to '\(setting.action)', which is not a processing action in ostt.toml.")
             return (nil, nil)
         }
         if let error = action.error {
@@ -349,7 +348,7 @@ final class Dictation: ObservableObject {
             return (action.id, nil)
         }
         guard let target else {
-            Notifier.send("Dictating without a screenshot", "Could not verify the active window for \(appName).")
+            Notifier.send("Dictating without a screenshot", "Could not verify the active window.")
             return (action.id, nil)
         }
         do {
@@ -363,7 +362,7 @@ final class Dictation: ObservableObject {
         } catch {
             guard !Task.isCancelled, attempt == self.attempt else { return (nil, nil) }
             Notifier.send("Dictating without a screenshot",
-                          notificationSafeError("Could not take a screenshot of \(appName): \(error.localizedDescription)"))
+                          notificationSafeError("Could not take a screenshot of the window: \(error.localizedDescription)"))
             return (action.id, nil)
         }
     }
@@ -417,7 +416,7 @@ final class Dictation: ObservableObject {
         typer.handle(
             event,
             focusMatches: {
-                guard Permission.accessibility.granted else { return false }
+                guard Permission.accessibility.granted, !Paster.secureInputActive() else { return false }
                 return FocusGuard.verify(target: target, current: Screenshot.captureFocusTarget()) == .matched
             },
             typeDelta: { delta in
@@ -486,7 +485,9 @@ final class Dictation: ObservableObject {
     }
 
     private func deliverStreamResult(typer: StreamLiveTyper, target: FocusTarget?, processNote: String?) {
-        let focusState = FocusGuard.verify(target: target, current: Screenshot.captureFocusTarget())
+        var focusState = FocusGuard.verify(target: target, current: Screenshot.captureFocusTarget())
+        // Never type into a password field; deliverText then copies instead.
+        if focusState == .matched && Paster.secureInputActive() { focusState = .unverified }
         let delivery = typer.finalize(focusState: focusState)
         switch delivery {
         case .done:
@@ -661,6 +662,16 @@ final class Dictation: ObservableObject {
                 fallbackText,
                 title: processNote == nil ? "Transcription copied" : "Processing failed, copied to clipboard",
                 detail: "OSTT Dictation needs Accessibility to paste. The text is on the clipboard.",
+                processNote: processNote
+            )
+            return
+        }
+
+        if Paster.secureInputActive() {
+            copyWithNotification(
+                fallbackText,
+                title: processNote == nil ? "Password field — copied to clipboard" : "Processing failed, copied to clipboard",
+                detail: "OSTT Dictation does not paste into password fields. Paste with ⌘V if you meant to.",
                 processNote: processNote
             )
             return

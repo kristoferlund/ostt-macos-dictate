@@ -31,8 +31,10 @@ enum Paster {
         pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
-        // Clipboard managers leave transient items out of their history.
+        // Clipboard managers leave transient items out of their history and
+        // do not show concealed ones.
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         guard pasteboard.writeObjects([item]) else { return false }
         let ours = pasteboard.changeCount
 
@@ -48,10 +50,12 @@ enum Paster {
         }
 
         // Late enough for the app to have read it; skipped if something else
-        // was copied in the meantime.
+        // was copied in the meantime. An empty clipboard is left empty, not
+        // holding the transcript.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            guard pasteboard.changeCount == ours, !saved.isEmpty else { return }
+            guard pasteboard.changeCount == ours else { return }
             pasteboard.clearContents()
+            guard !saved.isEmpty else { return }
             pasteboard.writeObjects(saved.map { entries in
                 let item = NSPasteboardItem()
                 for (type, data) in entries { item.setData(data, forType: type) }
@@ -116,6 +120,20 @@ enum Paster {
             chunk.append(contentsOf: units)
         }
         return flushChunk()
+    }
+
+    /// True when keystrokes are going to a password field: an app has turned on
+    /// secure input, or the focused element is a secure text field.
+    static func secureInputActive() -> Bool {
+        if IsSecureEventInputEnabled() { return true }
+        let system = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+        var subrole: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXSubroleAttribute as CFString, &subrole) == .success
+        else { return false }
+        return (subrole as? String) == kAXSecureTextFieldSubrole
     }
 
     private static func insertIntoTestEditor(_ text: String) -> Bool {

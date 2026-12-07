@@ -44,6 +44,34 @@ public struct SavedRecording: Codable, Identifiable, Equatable {
         try FileManager.default.removeItem(at: directory)
     }
 
+    /// Deletes recordings saved before `cutoff`, and recording folders whose
+    /// audio is gone, with any screenshot left in them.
+    public static func prune(in root: URL, before cutoff: Date) {
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        else { return }
+        let kept = Set(((try? recover(in: root)) ?? []).filter { $0.createdAt >= cutoff }.map(\.id))
+        for directory in entries {
+            guard let id = UUID(uuidString: directory.lastPathComponent), !kept.contains(id) else { continue }
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    /// Creates `url` as a directory only you can open, or checks an existing
+    /// one: it must be a real directory, not a link, owned by you. Its
+    /// permissions are then set to 0700, whatever they were.
+    public static func preparePrivateDirectory(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        if info.st_mode & 0o777 != 0o700 { chmod(url.path, 0o700) }
+    }
+
     public static func recover(in root: URL) throws -> [SavedRecording] {
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
