@@ -14,10 +14,17 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     /// Closes the card on a click in another app or on the desktop, which a
     /// transient popover in a menu bar app does not always notice.
     private var outsideClickMonitor: Any?
+    private var update: AvailableUpdate?
+    private var updateWatch: AnyCancellable?
 
-    init(dictation: Dictation, settings: Settings, showSetup: @escaping () -> Void) {
-        card = CardModel(dictation: dictation, settings: settings, showSetup: showSetup)
+    init(dictation: Dictation, settings: Settings, updater: Updater, showSetup: @escaping () -> Void) {
+        card = CardModel(dictation: dictation, settings: settings, updater: updater, showSetup: showSetup)
         super.init()
+        updateWatch = updater.$available.sink { [weak self] update in
+            guard let self else { return }
+            self.update = update
+            self.show(self.card.dictation.phase)
+        }
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: CardView(model: card))
@@ -33,7 +40,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
         switch phase {
         case .idle:
             symbol = "mic"
-            button.toolTip = "OSTT Dictation"
+            button.toolTip = update.map { "OSTT Dictation · version \($0.version) is available" } ?? "OSTT Dictation"
         case .recording:
             symbol = "mic.fill"
             tint = .systemRed
@@ -46,10 +53,23 @@ final class MenuBar: NSObject, NSPopoverDelegate {
             tint = .systemOrange
             button.toolTip = message
         }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.toolTip)
+        var image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.toolTip)
+        if phase == .idle, update != nil, let plain = image { image = Self.withDot(plain) }
         image?.isTemplate = tint == nil
         button.image = image
         button.contentTintColor = tint
+    }
+
+    /// The icon with a small dot in its top right corner: an update is available.
+    private static func withDot(_ image: NSImage) -> NSImage {
+        let size = image.size
+        return NSImage(size: size, flipped: false) { rect in
+            image.draw(in: rect)
+            let dot: CGFloat = 5
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: NSRect(x: size.width - dot, y: size.height - dot, width: dot, height: dot)).fill()
+            return true
+        }
     }
 
     @objc private func click() {
@@ -88,6 +108,7 @@ struct AppRow: Identifiable {
 final class CardModel: ObservableObject {
     let dictation: Dictation
     let settings: Settings
+    let updater: Updater
     let showSetup: () -> Void
 
     @Published var apps: [AppRow] = []
@@ -98,15 +119,17 @@ final class CardModel: ObservableObject {
     @Published var selectedModel: String?
     private var forwarding: [AnyCancellable] = []
 
-    init(dictation: Dictation, settings: Settings, showSetup: @escaping () -> Void) {
+    init(dictation: Dictation, settings: Settings, updater: Updater, showSetup: @escaping () -> Void) {
         self.dictation = dictation
         self.settings = settings
+        self.updater = updater
         self.showSetup = showSetup
         // The card redraws when the settings or the dictation's phase change,
         // not on every input level while recording.
         forwarding = [
             settings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
             dictation.$phase.sink { [weak self] _ in self?.objectWillChange.send() },
+            updater.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
         ]
     }
 
@@ -203,6 +226,15 @@ struct CardView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.orange)
+                .padding(12)
+                Divider()
+            }
+            if let update = model.updater.available {
+                HStack {
+                    Label("Version \(update.version) is available", systemImage: "arrow.down.circle")
+                    Spacer()
+                    Button("Download…") { model.updater.openReleasePage() }
+                }
                 .padding(12)
                 Divider()
             }
