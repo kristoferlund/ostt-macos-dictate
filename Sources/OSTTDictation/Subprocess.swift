@@ -104,9 +104,11 @@ final class Subprocess: @unchecked Sendable {
         }
     }
 
-    /// Stops it and everything it started if it has not already been reaped.
+    /// Stops it and everything it started if it has not already been reaped,
+    /// killing the group if it is still running two seconds later.
     func terminate() {
         signalGroup(SIGTERM)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { self.signalGroup(SIGKILL) }
     }
 
     private func signalGroup(_ sig: Int32) {
@@ -356,9 +358,20 @@ final class StreamingSubprocess: @unchecked Sendable {
         terminated = true
         let alive = !reaped
         stateLock.unlock()
-        if alive { kill(-pid, SIGTERM) }
+        // ostt takes the first signal as the end of the audio and still
+        // transcribes, saves and processes it; a second one aborts.
+        if alive {
+            kill(-pid, SIGTERM)
+            kill(-pid, SIGTERM)
+        }
         DispatchQueue.global(qos: .utility).async {
             self.closeStdin()
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            self.stateLock.lock()
+            let stillAlive = !self.reaped
+            self.stateLock.unlock()
+            if stillAlive { kill(-self.pid, SIGKILL) }
         }
     }
 

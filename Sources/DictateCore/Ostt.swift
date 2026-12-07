@@ -404,6 +404,14 @@ public func notificationSafeError(_ text: String, fallback: String = "Transcript
         with: "[url redacted]",
         options: .regularExpression
     )
+    // API keys and tokens that an error may quote.
+    for (pattern, replacement) in [
+        (#"\bsk-[A-Za-z0-9_-]{8,}"#, "[key redacted]"),
+        (#"(?i)\bbearer\s+\S+"#, "Bearer [redacted]"),
+        (#"(?i)\b(api[_-]?key|access[_-]?token|token|secret|password)(\s*[=:]\s*)\S+"#, "$1$2[redacted]"),
+    ] {
+        line = line.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+    }
 
     // Skip past an outer "Transcription failed: " wrapper so informative causes
     // like "Transcription failed: Model not downloaded" are preserved while any
@@ -440,8 +448,14 @@ public func notificationSafeError(_ text: String, fallback: String = "Transcript
 }
 
 /// Parses OSTT stderr and returns a single-line, notification-safe summary.
+/// Stderr without OSTT's JSON error or its "Error: " / "error: " line can be
+/// anything a provider or agent printed, so it gives `fallback` instead.
 public func osttNotificationMessage(_ stderr: String, fallback: String = "Transcription failed.") -> String {
-    notificationSafeError(osttErrorMessage(stderr, fallback: fallback), fallback: fallback)
+    let fromOstt = decodeErrorEnvelope(stderr) != nil || stderr.components(separatedBy: "\n").contains {
+        $0.hasPrefix("Error: ") || $0.hasPrefix("error: ")
+    }
+    guard fromOstt else { return fallback }
+    return notificationSafeError(osttErrorMessage(stderr, fallback: fallback), fallback: fallback)
 }
 
 private func legacyOsttErrorMessage(_ stderr: String, fallback: String) -> String {

@@ -153,6 +153,26 @@ import Testing
                 == "Transcription failed: Model 'turbo' is not downloaded.")
     }
 
+    @Test func notificationsRedactKeysAndTokens() {
+        #expect(notificationSafeError("Invalid key sk-proj-abc123DEF456ghi") == "Invalid key [key redacted]")
+        #expect(notificationSafeError("Rejected Authorization: Bearer abc.def.ghi") == "Rejected Authorization: Bearer [redacted]")
+        #expect(notificationSafeError("Bad request api_key=12345abc") == "Bad request api_key=[redacted]")
+        #expect(notificationSafeError("token: xyz789 expired") == "token: [redacted] expired")
+    }
+
+    @Test func notificationsDoNotQuoteStderrThatIsNotAnOsttError() {
+        #expect(osttNotificationMessage("agent echoed: my private words\n", fallback: "Transcription failed.")
+                == "Transcription failed.")
+        #expect(osttNotificationMessage("Error: Model 'turbo' is not downloaded.\n") == "Model 'turbo' is not downloaded.")
+    }
+
+    @Test func tomlStringsEscapeControlCharacters() {
+        #expect(ActionTemplate.basicString("a\"b\\c") == "a\\\"b\\\\c")
+        #expect(ActionTemplate.basicString("x\n[evil]\ty\r") == "x\\n[evil]\\ty\\r")
+        #expect(ActionTemplate.basicString("bell\u{7}del\u{7F}") == "bell\\u0007del\\u007F")
+        #expect(ActionTemplate.basicString("café 🎙") == "café 🎙")
+    }
+
     @Test func streamEventsParsePartialAndFinal() {
         let partial = StreamEvent.parse(line: #"{"event":"partial","committed":"Hej","tentative":" du"}"#)
         #expect(partial == .partial(committed: "Hej", tentative: " du"))

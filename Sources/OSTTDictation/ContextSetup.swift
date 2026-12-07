@@ -27,7 +27,8 @@ enum ContextSetup {
             .appendingPathComponent("ostt-dictate-config-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: candidate) }
         try FileManager.default.createDirectory(at: candidate.appendingPathComponent("ostt"),
-                                                withIntermediateDirectories: true)
+                                                withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
         try result.write(to: candidate.appendingPathComponent("ostt/ostt.toml"), atomically: true, encoding: .utf8)
         let check = await client.run(["process", "list", "--format", "json"], timeout: 10, configHome: candidate.path)
         let added = (try? JSONDecoder().decode([ProcessAction].self, from: Data(check.stdout.utf8)))?.map(\.id) ?? []
@@ -39,11 +40,26 @@ enum ContextSetup {
         // never half written and a symlinked config (dotfiles) stays a symlink.
         let target = config.resolvingSymlinksInPath()
         let temporary = target.appendingPathExtension("new")
-        try result.write(to: temporary, atomically: false, encoding: .utf8)
-        if let mode = try? FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions] {
-            try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: temporary.path)
+        // The config can hold API keys: the new file is only yours from the
+        // start, is never an existing file or a link someone left at that name,
+        // and then takes the original's permissions.
+        let mode = (try? FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions] as? NSNumber)?
+            .uint16Value ?? 0o600
+        unlink(temporary.path)
+        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Failure("Could not write \(target.path).") }
+        let data = Data(result.utf8)
+        var written = 0
+        let complete = data.withUnsafeBytes { buffer -> Bool in
+            while written < buffer.count {
+                let n = Darwin.write(fd, buffer.baseAddress! + written, buffer.count - written)
+                if n > 0 { written += n } else if n == -1 && errno == EINTR { continue } else { return false }
+            }
+            return true
         }
-        guard rename(temporary.path, target.path) == 0 else {
+        let synced = complete && fchmod(fd, mode_t(mode & 0o777)) == 0 && fsync(fd) == 0
+        close(fd)
+        guard synced, rename(temporary.path, target.path) == 0 else {
             try? FileManager.default.removeItem(at: temporary)
             throw Failure("Could not write \(target.path).")
         }
