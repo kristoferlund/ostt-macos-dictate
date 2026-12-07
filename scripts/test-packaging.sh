@@ -44,6 +44,9 @@ case "$2" in
 esac
 EOF
 touch "$app/Contents/MacOS/OSTTDictation"
+mkdir -p "$app/Contents/Frameworks/MediaRemoteAdapter.framework" "$app/Contents/Resources"
+touch "$app/Contents/Frameworks/MediaRemoteAdapter.framework/MediaRemoteAdapter" \
+  "$app/Contents/Resources/mediaremote-adapter.pl"
 chmod +x "$temporary/tools/"* "$app/Contents/MacOS/OSTTDictation"
 export PATH="$temporary/tools:$PATH"
 
@@ -74,7 +77,10 @@ expect_failure env FAKE_NOTARY_EXIT=1 bash "$root/scripts/notarize.sh" "$tempora
 # Exercise the complete credential-free packaging path in an isolated project.
 # Only macOS commands are stubbed, not build-app.sh.
 fixture="$temporary/project"
-mkdir -p "$fixture/scripts" "$fixture/Resources" "$temporary/swift-bin"
+mkdir -p "$fixture/scripts" "$fixture/Resources" "$temporary/swift-bin" \
+  "$temporary/adapter/MediaRemoteAdapter.framework"
+touch "$temporary/adapter/MediaRemoteAdapter.framework/MediaRemoteAdapter" \
+  "$temporary/adapter/mediaremote-adapter.pl" "$temporary/adapter/LICENSE"
 cp "$root/scripts/build-app.sh" "$root/scripts/verify-bundle.sh" "$fixture/scripts/"
 cp "$root/Resources/Info.plist" "$fixture/Resources/"
 touch "$fixture/Resources/AppIcon.png"
@@ -96,7 +102,7 @@ done
 chmod +x "$temporary/tools/"*
 env -u DEVELOPER_ID_APPLICATION -u SIGNING_KEY -u SIGNING_CERT \
   -u NOTARIZE -u NOTARY_KEYCHAIN_PROFILE -u NOTARY_KEYCHAIN_PATH \
-  TEST_SWIFT_BIN="$temporary/swift-bin" \
+  TEST_SWIFT_BIN="$temporary/swift-bin" ADAPTER_PREBUILT="$temporary/adapter" \
   TEST_CODESIGN_LOG="$temporary/codesign.log" \
   bash "$fixture/scripts/build-app.sh" test > "$temporary/build.log"
 [[ -f "$fixture/build/OSTT-Dictation-test.dmg" ]] || { echo 'Credential-free build did not produce a DMG' >&2; exit 1; }

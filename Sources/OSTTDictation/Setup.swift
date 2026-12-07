@@ -380,6 +380,12 @@ struct SetupView: View {
                             .padding(.vertical, 12)
                     }
 
+                    section("Recording") {
+                        SettingToggle(title: "Pause music and videos",
+                                      detail: "Pauses what is playing, such as Music, Spotify or a video in the browser, while you record, and plays it again when you stop.",
+                                      isOn: $settings.pauseMedia)
+                    }
+
                     section("Typing") {
                         SettingToggle(title: "Live typing",
                                       detail: "Types words as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up if you return.",

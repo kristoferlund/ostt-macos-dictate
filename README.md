@@ -21,6 +21,7 @@ and lives in the menu bar.
 - Local transcription with Parakeet, Whisper, Moonshine, or Voxtral, on the GPU through Metal, or any cloud model OSTT supports
 - Live streaming dictation when a streaming local model is selected: types committed words into the focused window as you speak, or streams silently in the background to paste with near-zero wait when you stop
 - A recording pill with a live level meter, and cancel and finish buttons
+- Pauses music and videos while you record, and plays them again when you stop
 - A menu bar icon that shows when OSTT is recording or transcribing
 - Context-aware dictation per app: a processing action, and optionally a screenshot of the window
 - Ghostwriter and Text cleanup actions, running on Claude Code, Codex, OpenCode or another agent CLI, with its tools switched off
@@ -54,6 +55,7 @@ dictation needs, each with a check mark once it is in place:
 Below them are the settings:
 
 - **Dictation keys:** **Hold to talk** picks the key (Right Option, Right Command, Right Control, Fn (Globe), or off). **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
+- **Recording:** **Pause music and videos**, on by default.
 - **Typing:** **Live typing**, on by default.
 - **Context-aware dictation:** the Ghostwriter and Text cleanup actions and the agent they run on, and Screen Recording for sending a screenshot of the window.
 - **General:** **Start at login** starts the app when you sign in to your Mac.
@@ -71,6 +73,15 @@ from the gear in the menu bar card.
 | Esc while dictating | Cancel without pasting |
 
 OSTT records from the default input device; pick it in System Settings > Sound.
+
+Music and videos that are playing pause while you record, and play on when you
+stop or cancel; a player you had paused stays paused. Turn this off with
+**Pause music and videos** in the setup window. It works with the app macOS
+shows in Now Playing, such as Music, Spotify, Podcasts or a browser. macOS has
+no public way to do this, so the app uses
+[mediaremote-adapter](https://github.com/ungive/mediaremote-adapter)
+(BSD-3-Clause), bundled with it. If a macOS update blocks that, pausing stops
+working and dictation carries on.
 
 While you dictate, a pill at the bottom of the screen shows a live level meter
 between two buttons: ✕ cancels the recording, and ✓ stops it and transcribes.
@@ -201,13 +212,14 @@ OSTT itself stays installed, and so do the `ghostwriter` and `clean` actions in
 | `Hotkeys.swift`, `Paster.swift` | The dictation keys, and pasting or live typing through synthetic key events |
 | `OsttClient.swift`, `Subprocess.swift` | Finding and running the OSTT CLI, each run in its own process group |
 | `MenuBar.swift`, `Setup.swift` | The menu bar icon and card, and the setup window |
+| `MediaPause.swift` | Pausing and resuming the Now Playing app through the bundled mediaremote-adapter |
 | `Updater.swift` | The check for a newer release |
 | `ContextSetup.swift`, `Screenshot.swift` | Writing the processing actions to `ostt.toml`, and the window screenshot |
 | `Sources/DictateCore` | What can be tested without macOS UI: parsing OSTT's output, the action templates, streaming and focus logic, saved recordings |
 
 ## Build
 
-The app is a Swift package with no Xcode project. The Xcode command line tools are enough (`xcode-select --install`); the full Xcode is not needed:
+The app is a Swift package with no Xcode project. The Xcode command line tools are enough (`xcode-select --install`); the full Xcode is not needed. Building the app also needs CMake (`brew install cmake`), for the bundled mediaremote-adapter framework, which `build-app.sh` downloads at a pinned version and checksum:
 
 ```bash
 swift test

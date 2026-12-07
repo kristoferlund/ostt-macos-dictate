@@ -21,6 +21,7 @@ final class Dictation: ObservableObject {
 
     private let settings: Settings
     private lazy var pill = Pill(dictation: self)
+    private let media = MediaPause()
     private var recorder: Recorder?
     private var worker: Subprocess?
     private var streamWorker: StreamingSubprocess?
@@ -120,6 +121,7 @@ final class Dictation: ObservableObject {
         attempt = RecordingAttempt(recording: recording.id)
         levels = []
         set(.recording)
+        if settings.pauseMedia { media.pause() }
         pill.show()
         let currentAttempt = attempt
         plan = Task {
@@ -130,6 +132,7 @@ final class Dictation: ObservableObject {
     func stop() {
         guard phase == .recording, let recorder else { return }
         let error = recorder.stop()
+        media.resume()
         self.recorder = nil
         let bridge = pcmBridge
         if let error {
@@ -168,6 +171,7 @@ final class Dictation: ObservableObject {
         case .recording:
             recorder?.stop()
             recorder = nil
+            media.resume()
         case .transcribing:
             worker?.terminate()
             worker = nil
@@ -210,6 +214,7 @@ final class Dictation: ObservableObject {
             if attempt == self.attempt {
                 recorder?.stop()
                 recorder = nil
+                media.resume()
                 bridge.cancel()
                 pcmBridge = nil
                 saveForRetry(Plan(), session: session, message: notificationSafeError(error.localizedDescription))

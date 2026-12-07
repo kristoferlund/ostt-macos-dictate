@@ -5,6 +5,9 @@ app=${1:?usage: verify-bundle.sh <app>}
 for obsolete in Helpers/ostt Helpers/ffmpeg Resources/ThirdParty/FFmpeg Resources/ThirdParty/OSTT; do
   [[ ! -e "$app/Contents/$obsolete" ]] || { echo "Unexpected bundled runtime: $obsolete" >&2; exit 1; }
 done
+adapter="$app/Contents/Frameworks/MediaRemoteAdapter.framework/MediaRemoteAdapter"
+[[ -f "$adapter" && -f "$app/Contents/Resources/mediaremote-adapter.pl" ]] || { echo "Missing mediaremote-adapter" >&2; exit 1; }
+xcrun lipo "$adapter" -verify_arch arm64 x86_64
 binary="$app/Contents/MacOS/OSTTDictation"
 [[ -x "$binary" ]] || { echo "Missing executable: $binary" >&2; exit 1; }
 xcrun lipo "$binary" -verify_arch arm64 x86_64

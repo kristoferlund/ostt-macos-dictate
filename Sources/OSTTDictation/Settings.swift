@@ -27,6 +27,11 @@ final class Settings: ObservableObject {
         didSet { defaults.set(liveTyping, forKey: "liveTyping") }
     }
 
+    /// Whether music and videos that are playing pause while you record.
+    @Published var pauseMedia: Bool {
+        didSet { defaults.set(pauseMedia, forKey: "pauseMedia") }
+    }
+
     /// The setup window has been shown once; afterwards it opens only while
     /// something dictation needs is missing.
     var setupSeen: Bool {
@@ -39,6 +44,7 @@ final class Settings: ObservableObject {
         holdKey = defaults.string(forKey: "holdKey").flatMap(HoldKey.init(rawValue:)) ?? .rightOption
         toggleShortcut = Self.load(Shortcut.self, "toggleShortcut", defaults)
         liveTyping = defaults.object(forKey: "liveTyping") as? Bool ?? true
+        pauseMedia = defaults.object(forKey: "pauseMedia") as? Bool ?? true
     }
 
     var openAtLogin: Bool {

@@ -290,3 +290,13 @@ import Testing
         #expect(UpdateCheck.newer(in: Data("not json".utf8), than: Version("0.2.5")!) == nil)
     }
 }
+
+@Suite struct NowPlayingTests {
+    @Test func readsThePlayingFlag() {
+        #expect(NowPlaying.isPlaying(#"{"bundleIdentifier":"com.spotify.client","playing":true,"title":"x"}"#))
+        #expect(!NowPlaying.isPlaying(#"{"bundleIdentifier":"com.apple.Music","playing":false}"#))
+        #expect(!NowPlaying.isPlaying("null\n"))
+        #expect(!NowPlaying.isPlaying(""))
+        #expect(!NowPlaying.isPlaying("not json"))
+    }
+}
