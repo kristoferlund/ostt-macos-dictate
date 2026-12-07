@@ -140,6 +140,9 @@ jobs:
         run: |
           ditto -xk bundle/OSTT-Dictation-app.zip bundle
           bash scripts/verify-bundle.sh "bundle/OSTT Dictation.app"
+          contents="bundle/OSTT Dictation.app/Contents"
+          /usr/bin/perl "$contents/Resources/mediaremote-adapter.pl" "$contents/Frameworks/MediaRemoteAdapter.framework" get \
+            || echo "::warning::mediaremote-adapter could not read now playing information on Intel"
           "bundle/OSTT Dictation.app/Contents/MacOS/OSTTDictation" &
           pid=$!
           sleep 5

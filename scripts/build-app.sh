@@ -34,6 +34,33 @@ xcrun lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/OSTTDictation"
 sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/${GITHUB_RUN_NUMBER:-1}/" \
   "$root/Resources/Info.plist" >"$app/Contents/Info.plist"
 
+# mediaremote-adapter (BSD-3-Clause) pauses music and videos while recording:
+# /usr/bin/perl loads its framework to reach MediaRemote, which only answers
+# entitled processes since macOS 15.4. Built from a pinned, checksummed release.
+# ADAPTER_PREBUILT names a folder with the framework, the script and LICENSE,
+# for the packaging tests.
+adapter_version=0.9.1
+adapter_sha256=f8f5e10fe179740d33fe5f70742e8fd042a2879241877e750be6c74c13a0e385
+if [[ ${ADAPTER_PREBUILT:-} ]]; then
+  adapter_built="$ADAPTER_PREBUILT"
+else
+  adapter_src="$out/mediaremote-adapter"
+  curl -fsSL -o "$out/mediaremote-adapter.tar.gz" \
+    "https://github.com/ungive/mediaremote-adapter/archive/refs/tags/v$adapter_version.tar.gz"
+  echo "$adapter_sha256  $out/mediaremote-adapter.tar.gz" | shasum -a 256 -c -
+  mkdir -p "$adapter_src"
+  tar -xzf "$out/mediaremote-adapter.tar.gz" -C "$adapter_src" --strip-components 1
+  cmake -S "$adapter_src" -B "$adapter_src/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+  cmake --build "$adapter_src/build" --target MediaRemoteAdapter >/dev/null
+  adapter_built="$adapter_src/build"
+  cp "$adapter_src/bin/mediaremote-adapter.pl" "$adapter_src/LICENSE" "$adapter_built/"
+fi
+mkdir -p "$app/Contents/Frameworks"
+cp -R "$adapter_built/MediaRemoteAdapter.framework" "$app/Contents/Frameworks/"
+cp "$adapter_built/mediaremote-adapter.pl" "$app/Contents/Resources/"
+cp "$adapter_built/LICENSE" "$app/Contents/Resources/mediaremote-adapter-LICENSE.txt"
+adapter_framework="$app/Contents/Frameworks/MediaRemoteAdapter.framework"
+
 iconset="$out/AppIcon.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do
@@ -42,6 +69,12 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
+# The adapter framework is signed first, so the app's signature seals it.
+if [[ ${DEVELOPER_ID_APPLICATION:-} ]]; then
+  codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$adapter_framework"
+else
+  codesign --force --sign - "$adapter_framework"
+fi
 if [[ ${DEVELOPER_ID_APPLICATION:-} ]]; then
   codesign --force --options runtime --timestamp --entitlements "$root/Resources/OSTTDictation.entitlements" \
     --sign "$DEVELOPER_ID_APPLICATION" "$app"
@@ -52,6 +85,11 @@ else
 fi
 codesign --verify --deep --strict "$app"
 bash "$root/scripts/verify-bundle.sh" "$app"
+# Media pausing depends on macOS letting perl reach MediaRemote. Report, but do
+# not fail the build, if this macOS does not: dictation works without it.
+if ! /usr/bin/perl "$app/Contents/Resources/mediaremote-adapter.pl" "$adapter_framework" get >/dev/null 2>&1; then
+  echo "warning: mediaremote-adapter could not read now playing information on this Mac" >&2
+fi
 
 if [[ ${NOTARIZE:-0} == 1 ]]; then
   ditto -c -k --keepParent "$app" "$out/notarization.zip"

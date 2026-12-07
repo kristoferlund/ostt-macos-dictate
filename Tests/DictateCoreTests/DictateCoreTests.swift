@@ -267,3 +267,13 @@ import Testing
         #expect(result.hasPrefix(config))
     }
 }
+
+@Suite struct NowPlayingTests {
+    @Test func readsThePlayingFlag() {
+        #expect(NowPlaying.isPlaying(#"{"bundleIdentifier":"com.spotify.client","playing":true,"title":"x"}"#))
+        #expect(!NowPlaying.isPlaying(#"{"bundleIdentifier":"com.apple.Music","playing":false}"#))
+        #expect(!NowPlaying.isPlaying("null\n"))
+        #expect(!NowPlaying.isPlaying(""))
+        #expect(!NowPlaying.isPlaying("not json"))
+    }
+}
