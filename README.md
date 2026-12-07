@@ -25,7 +25,7 @@ Once OSTT is installed, Setup asks for three things:
 | Microphone | To hear you. |
 | Accessibility | To notice the hold-to-talk key and paste into the focused app. |
 
-After setup, click the **Try dictation** box and use your dictation key to test recording, transcription, and paste without leaving the window. **More options** contains optional Screen Recording and the Ghostwriter/Text cleanup actions. Neither an AI agent nor screenshot permission is needed for plain dictation. Actions you edited in `ostt.toml` are preserved.
+The setup window's **Optional** section holds Screen Recording and the Ghostwriter/Text cleanup actions. Neither an AI agent nor screenshot permission is needed for plain dictation. Actions you edited in `ostt.toml` are preserved.
 
 **Allow…** shows macOS's own prompt, or opens the right pane of System Settings. The window opens again whenever something required is missing, and from **Setup…** in the menu bar card.
 
