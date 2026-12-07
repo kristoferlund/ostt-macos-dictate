@@ -20,12 +20,8 @@ if [[ ${NOTARIZE:-0} == 1 ]]; then
   : "${NOTARY_KEYCHAIN_PROFILE:?Notarization requires a notarytool keychain profile}"
 fi
 
-bash "$root/scripts/prepare-runtime.sh"
-
 rm -rf "$out"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
-cp "$root/.runtime/bin/ostt" "$root/.runtime/bin/ffmpeg" "$app/Contents/Helpers/"
-cp -R "$root/.runtime/ThirdParty" "$app/Contents/Resources/"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 # Multiple --arch flags select Xcode's build system, unavailable with the
 # command line tools alone, so each architecture is built on its own.
@@ -47,17 +43,11 @@ done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
 if [[ ${DEVELOPER_ID_APPLICATION:-} ]]; then
-  # Sign nested code first; --deep is not a substitute for signing each helper.
-  for binary in "$app/Contents/Helpers/ostt" "$app/Contents/Helpers/ffmpeg"; do
-    codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$binary"
-  done
   codesign --force --options runtime --timestamp --entitlements "$root/Resources/OSTTDictation.entitlements" \
     --sign "$DEVELOPER_ID_APPLICATION" "$app"
 elif [[ ${SIGNING_KEY:-} && ${SIGNING_CERT:-} ]]; then
   rcodesign sign --pem-file "$SIGNING_KEY" --pem-file "$SIGNING_CERT" --timestamp-url none "$app"
 else
-  codesign --force --sign - "$app/Contents/Helpers/ostt"
-  codesign --force --sign - "$app/Contents/Helpers/ffmpeg"
   codesign --force --sign - "$app"
 fi
 codesign --verify --deep --strict "$app"

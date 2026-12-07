@@ -1,10 +1,14 @@
 import AVFoundation
 
 /// Records the default input device to a 16 kHz mono WAV, what OSTT
-/// transcribes, and reports the input level for the pill's meter.
+/// transcribes, reports the input level for the pill's meter, and optionally
+/// forwards each converted 16 kHz mono s16le PCM chunk for live streaming.
 final class Recorder: @unchecked Sendable {
     /// The level from 0 to 1, about every 50 ms, on the main queue.
     var onLevel: ((Float) -> Void)?
+    /// Raw 16 kHz mono signed 16-bit little-endian PCM chunks, delivered in
+    /// order on the recorder's serial queue.
+    var onPCMChunk: (@Sendable (Data) -> Void)?
 
     private let engine = AVAudioEngine()
     private let queue = DispatchQueue(label: "ostt-dictate.recorder")
@@ -23,6 +27,7 @@ final class Recorder: @unchecked Sendable {
             throw Failure("Could not set up the recording format.")
         }
         file = try AVAudioFile(forWriting: url, settings: target.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
 
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
@@ -54,6 +59,12 @@ final class Recorder: @unchecked Sendable {
                 } catch {
                     if self.writeError == nil { self.writeError = error }
                 }
+                if let onPCMChunk = self.onPCMChunk, let channel = converted.int16ChannelData?[0] {
+                    let byteCount = Int(converted.frameLength) * MemoryLayout<Int16>.size
+                    if byteCount > 0 {
+                        onPCMChunk(Data(bytes: channel, count: byteCount))
+                    }
+                }
             }
         }
         engine.prepare()
@@ -66,13 +77,15 @@ final class Recorder: @unchecked Sendable {
         }
     }
 
-    /// Stops recording; the WAV is complete when this returns.
+    /// Stops recording; the WAV is complete and all PCM chunks have been
+    /// delivered when this returns.
     @discardableResult func stop() -> Error? {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         // Releasing the file writes its header.
         return queue.sync {
             file = nil
+            onPCMChunk = nil
             if let writeError { return writeError }
             return wroteAudio ? nil : Failure("No audio was recorded. Check the microphone in System Settings and try again.")
         }

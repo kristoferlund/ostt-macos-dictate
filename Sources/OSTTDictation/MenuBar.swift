@@ -79,7 +79,8 @@ final class CardModel: ObservableObject {
     @Published var actionsError: String?
     @Published var expanded: String?
     @Published var actionsLoaded = false
-    @Published var selectedModel: String?
+    @Published var selectedModelInfo: CurrentModel?
+    var selectedModel: String? { selectedModelInfo?.model }
     private var forwarding: [AnyCancellable] = []
 
     init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
@@ -123,7 +124,15 @@ final class CardModel: ObservableObject {
             return a != b ? a : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
         Task {
-            selectedModel = try? await OsttClient.shared.currentModel()
+            await OsttClient.shared.prepare()
+            do {
+                let info = try await OsttClient.shared.currentModelInfo()
+                selectedModelInfo = info
+                OsttClient.shared.syncDaemon(for: info)
+            } catch {
+                // Keep the current daemon running on transient lookup errors.
+                selectedModelInfo = nil
+            }
             do {
                 actions = try await OsttClient.shared.actions()
                 actionsError = nil
@@ -145,6 +154,11 @@ final class CardModel: ObservableObject {
 
     func choose(_ action: String?, for app: String) {
         if let action {
+            // Refuse selecting actions that are broken or pass dictated words in argv.
+            if let found = actions.first(where: { $0.id == action }),
+               found.error != nil || found.promptInArgs {
+                return
+            }
             let screenshot = settings.apps[app]?.screenshot ?? false
             settings.apps[app] = AppSetting(action: action, screenshot: screenshot)
         } else {
@@ -187,6 +201,8 @@ struct CardView: View {
             KeysSection(settings: model.settings, hotkeys: model.hotkeys)
                 .padding(12)
             Divider()
+            liveTypingSection
+            Divider()
             footer
         }
         .frame(width: 340)
@@ -218,8 +234,9 @@ struct CardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("OSTT Dictation").font(.headline)
                 Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                if let selected = model.selectedModel {
-                    Text(selected).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let selected = model.selectedModelInfo {
+                    Text(selected.streaming ? "\(selected.model) · streaming" : selected.model)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer()
@@ -258,21 +275,43 @@ struct CardView: View {
                     .font(.subheadline)
                     .padding(.horizontal, 12)
             }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(model.apps) { app in AppRowView(model: model, app: app) }
+            if model.apps.isEmpty {
+                Text("Open an app to choose its dictation settings here.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(model.apps) { app in AppRowView(model: model, app: app) }
+                    }
                 }
+                // NSPopover measures its hosting view at its ideal size. A
+                // ScrollView with just a maximum height can collapse to zero.
+                .frame(height: model.expanded == nil ? min(220, CGFloat(model.apps.count) * 46) : 220)
             }
-            .frame(maxHeight: 280)
         }
         .padding(.bottom, 8)
     }
 
+    private var liveTypingSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Live typing", isOn: Binding(get: { model.settings.liveTyping },
+                                                set: { model.settings.liveTyping = $0 }))
+                .toggleStyle(.checkbox)
+            Text("Types words as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up if you return.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+    }
+
     private var footer: some View {
         HStack {
-            Toggle("Open at login", isOn: Binding(get: { model.settings.openAtLogin },
+            Toggle("Start at login", isOn: Binding(get: { model.settings.openAtLogin },
                                                   set: { model.settings.openAtLogin = $0 }))
                 .toggleStyle(.checkbox)
+                .help("Start OSTT Dictation in the menu bar when you sign in to your Mac.")
             Spacer()
             Button("Setup…") { model.showSetup() }
             Button("Quit") { NSApp.terminate(nil) }
@@ -318,12 +357,17 @@ private struct AppRowView: View {
     private var options: some View {
         let setting = model.setting(app.id)
         let current = model.actions.first { $0.id == setting?.action }
+        let usableActions = model.actions.filter { $0.error == nil && !$0.promptInArgs }
+        let currentUnusable = current.flatMap { ($0.error != nil || $0.promptInArgs) ? $0 : nil }
         return VStack(alignment: .leading, spacing: 4) {
             Picker("", selection: Binding(get: { setting?.action ?? "" },
                                           set: { model.choose($0.isEmpty ? nil : $0, for: app.id) })) {
                 Text("Plain transcription").tag("")
-                ForEach(model.actions) { action in
-                    Text(action.error == nil ? action.name : "\(action.name) (not usable)").tag(action.id)
+                ForEach(usableActions) { action in
+                    Text(action.name).tag(action.id)
+                }
+                if let currentUnusable {
+                    Text("\(currentUnusable.name) (not usable)").tag(currentUnusable.id)
                 }
                 // A setting for an action that is no longer in ostt.toml.
                 if let setting, current == nil {
@@ -333,7 +377,7 @@ private struct AppRowView: View {
             .pickerStyle(.radioGroup)
             .labelsHidden()
 
-            if let setting, let current {
+            if let setting, let current, currentUnusable == nil {
                 Toggle("Send a screenshot of the window", isOn: Binding(get: { setting.screenshot },
                                                                        set: { model.setScreenshot($0, for: app.id) }))
                     .toggleStyle(.checkbox)

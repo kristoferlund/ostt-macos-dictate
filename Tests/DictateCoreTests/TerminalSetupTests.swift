@@ -4,6 +4,7 @@ import Testing
 
 @Suite struct TerminalSetupTests {
     @Test func anUnconfiguredCliIsNotMistakenForAReadyModel() {
+        #expect(parseOsttError("Error: No model selected. Run 'ostt model' to choose one.\n").kind == .noModelSelected)
         #expect(selectedModelID("No model selected.\n") == nil)
         #expect(selectedModelID("") == nil)
         #expect(selectedModelID("whisper/") == nil)
@@ -13,13 +14,15 @@ import Testing
         #expect(selectedModelID("berget/KBLab/kb-whisper-large\n") == "berget/KBLab/kb-whisper-large")
     }
 
-    @Test func thePickerClosesItsOwnWindowOnSuccessButKeepsErrorsVisible() throws {
-        let profile = TerminalSetup.profile(script: URL(fileURLWithPath: "/Users/a b/choose-model.command"))
-        #expect(profile["shellExitAction"] as? Int == 1)
-        #expect(profile["RunCommandAsShell"] as? Bool == true)
-        #expect(profile["CommandString"] as? String == "/bin/zsh -f '/Users/a b/choose-model.command'")
-        #expect(profile["ShouldRestoreContent"] as? Bool == false)
-        #expect(PropertyListSerialization.propertyList(profile, isValidFor: .xml))
+    @Test func downloadProgressSurvivesSplitPipeReadsAndKeepsErrors() {
+        var output = ModelDownloadOutput()
+        output.read(Data("Downloading local model: whisper/base\n\r  3.".utf8))
+        #expect(output.percent == nil)
+        output.read(Data("1%  4 MB / 142 MB\r100.0%  142 MB / 142 MB".utf8))
+        #expect(output.percent == 3)
+        output.read(Data("\nError: validation failed\n".utf8))
+        #expect(output.percent == 100)
+        #expect(output.diagnostics == "Downloading local model: whisper/base\nError: validation failed\n")
     }
 
     @Test(arguments: [0, 1, 130])

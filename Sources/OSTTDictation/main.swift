@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBar?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TerminalSetupSession.cleanupStaleSessions()
         menuBar = MenuBar(dictation: dictation, settings: settings, hotkeys: hotkeys) { [weak self] in
             self?.setup.show()
         }
@@ -31,6 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         setup.show()
         return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        setup.cancelDownload()
+        dictation.cancel()
+        OsttClient.shared.stopManagedDaemonSync()
     }
 }
 

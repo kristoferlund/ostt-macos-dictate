@@ -75,6 +75,9 @@ final class Hotkeys {
                 command = gesture.release(at: event.timestamp)
             }
         case .keyDown:
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Paster.syntheticEventTag {
+                return
+            }
             command = gesture.otherKey()
         default:
             command = nil
