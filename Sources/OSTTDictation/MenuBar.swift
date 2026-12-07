@@ -7,15 +7,19 @@ import SwiftUI
 /// The microphone in the menu bar. It shows the dictation's state; clicking it
 /// opens the card with the per-app settings and the keys.
 @MainActor
-final class MenuBar: NSObject {
+final class MenuBar: NSObject, NSPopoverDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let popover = NSPopover()
     private let card: CardModel
+    /// Closes the card on a click in another app or on the desktop, which a
+    /// transient popover in a menu bar app does not always notice.
+    private var outsideClickMonitor: Any?
 
     init(dictation: Dictation, settings: Settings, hotkeys: Hotkeys, showSetup: @escaping () -> Void) {
         card = CardModel(dictation: dictation, settings: settings, hotkeys: hotkeys, showSetup: showSetup)
         super.init()
         popover.behavior = .transient
+        popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: CardView(model: card))
         item.button?.target = self
         item.button?.action = #selector(click)
@@ -57,6 +61,19 @@ final class MenuBar: NSObject {
         card.reload()
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if outsideClickMonitor == nil {
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.popover.performClose(nil) }
+            }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
     }
 }
 
@@ -283,10 +300,22 @@ struct CardView: View {
                 .toggleStyle(.checkbox)
                 .help("Start OSTT Dictation in the menu bar when you sign in to your Mac.")
             Spacer()
-            Button("Setup…") { model.showSetup() }
-            Button("Quit") { NSApp.terminate(nil) }
+            footerButton("questionmark.circle", "Help: open the OSTT docs in your browser") {
+                NSWorkspace.shared.open(URL(string: "https://ostt.ai/guide/getting-started")!)
+            }
+            footerButton("gearshape", "Setup") { model.showSetup() }
+            footerButton("power", "Quit OSTT Dictation") { NSApp.terminate(nil) }
         }
         .padding(12)
+    }
+
+    private func footerButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15)).frame(width: 24, height: 24)
+        }
+        .buttonStyle(.borderless)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
