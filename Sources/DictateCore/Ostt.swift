@@ -361,13 +361,8 @@ public struct Version: Comparable, CustomStringConvertible, Sendable {
 /// layout; for invalid arguments, the "error: " line; its last line if there is
 /// neither; or `fallback`.
 public func osttErrorMessage(_ stderr: String, fallback: String = "") -> String {
-    if let envelope = decodeErrorEnvelope(stderr) {
-        let causes = (envelope.error.causes ?? []).filter { !$0.isEmpty }
-        let parsed = OsttError(kind: nil, message: envelope.error.message, causes: causes)
-        let full = parsed.fullMessage
-        return full.isEmpty ? fallback : full
-    }
-    return legacyOsttErrorMessage(stderr, fallback: fallback)
+    let full = parseOsttError(stderr, fallback: fallback).fullMessage
+    return full.isEmpty ? fallback : full
 }
 
 /// Extracts the outer cause behind a processing failure (exit code 3), dropping

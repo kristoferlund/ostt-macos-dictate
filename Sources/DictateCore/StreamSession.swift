@@ -29,7 +29,6 @@ public struct StreamLiveTyper: Sendable {
     public private(set) var typed: String = ""
     public private(set) var typingFailed: Bool = false
     public private(set) var finalText: String = ""
-    public private(set) var hasFinal: Bool = false
     public private(set) var processError: String?
 
     public init(liveTyping: Bool, hasAction: Bool) {
@@ -85,7 +84,6 @@ public struct StreamLiveTyper: Sendable {
             }
 
         case .final(let output):
-            hasFinal = true
             finalText = pastedText(output.text)
             if let process = output.process, process.failed {
                 processError = process.error
@@ -95,7 +93,7 @@ public struct StreamLiveTyper: Sendable {
 
     /// Decides final delivery once the streaming subprocess finishes.
     public func finalize(focusState: FocusCheckResult) -> StreamDeliveryOutcome {
-        guard hasFinal, !finalText.isEmpty else { return .done }
+        guard !finalText.isEmpty else { return .done }
 
         // Processing actions always run on the full final transcript.
         if hasAction {
