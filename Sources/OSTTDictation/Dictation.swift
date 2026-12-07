@@ -614,7 +614,7 @@ final class Dictation: ObservableObject {
         let previous = savedRecordings.first { $0.id == session }
         let saved = SavedRecording(id: session, createdAt: previous?.createdAt ?? Date(),
                                    action: plan.action, hasScreenshot: plan.attachment != nil)
-        var details = message + " Your recording is saved. Open the microphone menu to retry it."
+        var details = message + " Your recording is saved in ~/Library/Application Support/OSTT Dictation/Recordings."
         do { try saved.save(in: directory) } catch {
             details += " Could not save retry details: \(error.localizedDescription)"
         }
