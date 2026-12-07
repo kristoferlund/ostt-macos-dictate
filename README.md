@@ -1,78 +1,205 @@
 # OSTT Dictation for macOS
 
-Hold a key, speak, and [OSTT](https://ostt.ai) transcribes your words with the model you chose, local or cloud, and pastes them into the app you are using. In apps you choose, dictation can also take instructions: an AI agent you already use tidies up your words or writes the reply, optionally looking at a screenshot of the window.
+![OSTT Dictation: the card choosing an action per app (plain transcription, Text cleanup or Ghostwriter), with the screenshot switch, above the recording pill. Shown here in the Omarchy plugin; the macOS app has the same card in its menu bar.](preview.png)
 
-It is the macOS counterpart of the [OSTT dictation plugin for Omarchy](https://github.com/kristoferlund/ostt-omarchy-dictate), and lives in the menu bar.
+Make [OSTT](https://ostt.ai) the dictation tool on your Mac. Hold Right Option
+and speak; OSTT transcribes on your own machine, or with a cloud model if you
+prefer, and pastes the text into the app you are typing in. No terminal opens.
+
+In the apps you choose, dictation also takes instructions. Say "reply saying I
+can't make it" in Slack, and **Ghostwriter**, running on the AI agent you
+already use, reads the window and writes the reply.
+
+It is the macOS counterpart of [OSTT Dictation for Omarchy](https://github.com/kristoferlund/ostt-omarchy-dictate),
+and lives in the menu bar.
+
+📖 **[Documentation](https://ostt.ai/guide/plugins)** · [OSTT](https://github.com/kristoferlund/ostt)
+
+## Features
+
+- A hold-to-talk key and a start/stop shortcut that work in any app
+- Local transcription with Parakeet, Whisper, Moonshine, or Voxtral, on the GPU through Metal, or any cloud model OSTT supports
+- Live streaming dictation when a streaming local model is selected: types committed words into the focused window as you speak, or streams silently in the background to paste with near-zero wait when you stop
+- A recording pill with a live level meter, and cancel and finish buttons
+- A menu bar icon that shows when OSTT is recording or transcribing
+- Context-aware dictation per app: a processing action, and optionally a screenshot of the window
+- Ghostwriter and Text cleanup actions, running on Claude Code, Codex, OpenCode or another agent CLI, with its tools switched off
+- Pastes only into the window you started in, and never into a password field; otherwise the text goes to the clipboard
+- Falls back to your words as heard when the agent fails, so nothing is lost
 
 ## Requirements
 
-- macOS 15 or later, on Apple Silicon or Intel.
-- [OSTT](https://ostt.ai) CLI 0.0.32 or later. Setup can install it for you. The menu-bar app uses your CLI's models, credentials, and configuration.
+- macOS 15 or later, on Apple Silicon or Intel
+- OSTT 0.0.32 or later, and 0.0.38 or later for streaming dictation; the setup installs or updates OSTT if needed. The app uses your OSTT's models, credentials and configuration
+- For context-aware dictation, an agent CLI you are signed in to that reads the prompt from stdin, so other users on the Mac cannot see your words: Claude Code, Codex, OpenCode, Gemini CLI and others, but not GitHub Copilot. `ostt agent list` shows them
 
 ## Install
 
-Open the DMG, drag **OSTT Dictation** into Applications, and open it. Setup looks for `~/.local/bin/ostt` (the standard install location), then your login shell's PATH and common Homebrew locations. If OSTT is missing or too old, click **Install OSTT…** or **Update OSTT…** to run the official Bash installer in macOS Terminal. Setup detects the installed CLI without restarting. Nothing is installed automatically.
+Download the DMG from [Releases](https://github.com/kristoferlund/ostt-macos-dictate/releases),
+drag **OSTT Dictation** into Applications, and open it.
 
-CI produces a test DMG **without Apple Developer credentials**, including for tagged prereleases. Download it from the workflow's **OSTT-Dictation** artifact, or from the tagged prerelease. Without Apple credentials it uses the existing self-signed identity when available, otherwise ad-hoc signing, and is **not notarized**. If macOS blocks the first launch, go to **System Settings > Privacy & Security > Open Anyway**. These builds are for testing, not friction-free public onboarding yet.
+The releases are test builds and are **not notarized** yet. If macOS blocks the
+first launch, go to **System Settings > Privacy & Security > Open Anyway**.
 
-## Setup
-
-The setup window starts with **Get started**: the four things dictation needs, each with a check mark once it is in place.
+The setup window opens. It starts with **Get started**, the four things
+dictation needs, each with a check mark once it is in place:
 
 | Item | Why |
 | --- | --- |
-| OSTT command-line app | Does the recording, transcription and processing. **Install OSTT…** or **Update OSTT…** runs the official installer in Terminal. |
-| Transcription model | On first setup, **Choose Model…** offers Parakeet Ultra, Whisper Small, and Whisper Base. Setup downloads and selects your choice. **Other Model…** opens the full OSTT picker in Terminal. If a model is already selected, Setup shows its name and a **Select Model…** button. |
+| OSTT command-line app | Does the recording, transcription and processing. Setup looks for `~/.local/bin/ostt`, then your login shell's PATH and common Homebrew locations. **Install OSTT…** or **Update OSTT…** runs the official installer in Terminal; nothing is installed without you. |
+| Transcription model | **Choose Model…** offers Parakeet Ultra, Whisper Small and Whisper Base, then downloads and selects your choice. **Other Model…** opens the full `ostt model` picker in Terminal. If a model is already selected, Setup shows it with a **Select Model…** button. |
 | Microphone | To hear you. |
 | Accessibility | To notice the hold-to-talk key and paste into the focused app. |
 
-Below it are the settings:
+Below them are the settings:
 
 - **Dictation keys:** **Hold to talk** picks the key (Right Option, Right Command, Right Control, Fn (Globe), or off). **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
-- **Typing:** **Live typing** types words as you speak with streaming models (on by default; apps with a processing action still stream in the background and paste the processed result on stop).
-- **Context-aware dictation:** the Ghostwriter and Text cleanup actions and the agent they run on, and Screen Recording for sending a screenshot of the window. Neither an AI agent nor screenshot permission is needed for plain dictation. Actions you edited in `ostt.toml` are preserved.
-- **General:** **Start at login** starts the menu-bar app when you sign in to your Mac.
+- **Typing:** **Live typing**, on by default.
+- **Context-aware dictation:** the Ghostwriter and Text cleanup actions and the agent they run on, and Screen Recording for sending a screenshot of the window.
+- **General:** **Start at login** starts the app when you sign in to your Mac.
 
-**Allow…** shows macOS's own prompt, or opens the right pane of System Settings. The window opens again whenever something required is missing, and from the gear button in the menu bar card.
+**Allow…** shows macOS's own prompt, or opens the right pane of System
+Settings. The window opens again whenever something required is missing, and
+from the gear in the menu bar card.
 
-Signing and notarization do not pre-grant privacy permissions. Microphone access uses a standard consent prompt. Accessibility requires turning on OSTT Dictation in System Settings; setup opens the relevant pane and detects the change. Screen Recording is requested only from optional screenshot settings. A stable signing identity helps retain permissions across updates. Notification permission is deferred until the app first needs to send a notification.
-
-The picker runs your installed `ostt model` in Terminal. You can also run that command yourself. Setup refreshes the selected model when it changes.
-
-## Dictate
+## Use
 
 | Key | Action |
 | --- | --- |
-| Hold Right Option | Record while held, paste on release |
-| The start/stop shortcut | Start recording, or stop and paste |
-| Esc while dictating | Cancel |
+| Right Option (hold) | Record while held, paste on release |
+| The start/stop shortcut | Start, or stop and paste |
+| Esc while dictating | Cancel without pasting |
 
-While you speak, a pill at the bottom of the screen shows your level between two buttons: ✕ cancels, and ✓ stops and transcribes. It never takes focus, so the text lands in the app you were typing in.
+OSTT records from the default input device; pick it in System Settings > Sound.
 
-When using a local streaming model (such as Parakeet v3, Parakeet Ultra, or Pianissimo) with plain dictation and **Live typing** enabled, committed words appear in the active window as you speak without touching your clipboard. If you switch to another window while speaking, live typing pauses automatically and catches up live if you return to the original window before stopping. If you finish in a different window — or if the active window cannot be positively verified — OSTT Dictation never auto-pastes into the wrong app; it copies the transcript to the clipboard and notifies you instead.
+While you dictate, a pill at the bottom of the screen shows a live level meter
+between two buttons: ✕ cancels the recording, and ✓ stops it and transcribes.
+It never takes keyboard focus, so the text lands in the app you were typing in.
 
-When a local model is selected, OSTT Dictation starts `ostt daemon` if needed and stops the daemon it started when you quit. If you have installed your own `launchd` service with `ostt daemon install`, the app leaves it running.
+Right Option also types characters such as `@` and `é`. Typing with it held, or
+a tap shorter than 0.3 seconds, cancels instead of pasting.
 
-Right Option also types characters such as `@` and `é`. Typing with it held, or a tap shorter than 0.3 seconds, cancels instead of pasting.
+When a streaming local model is selected in `ostt model`, OSTT streams audio
+live as you speak. With **Live typing** on, committed words are typed directly
+into the focused window. Focus is re-checked before each chunk: if you switch
+to another window while speaking, live typing pauses so nothing leaks into the
+other app, then catches up automatically when you return to the original window
+(or copies the full transcript to the clipboard if you finish in a different
+window). Apps with a processing action always stream silently in the background
+so your words are processed before pasting.
 
-The microphone in the menu bar shows the state: dimmed when idle, red while recording, an hourglass while transcribing, and crossed out for 15 seconds after a failure, with the error in its tooltip and a notification.
+Before pasting, OSTT Dictation checks that the window you started in is still
+focused and that keystrokes are not going to a password field. If either check
+fails, the text goes to the clipboard and a notification says why.
 
-## The Menu Bar Card
+When a local model is selected, the app starts `ostt daemon` if needed, so
+dictation starts at once, and stops the daemon it started when you quit. A
+`launchd` service you installed with `ostt daemon install` keeps running.
 
-Click the microphone for the card:
-
-- **Apps** lists the running apps and any already set up. Expand one to choose a processing action for dictation in it, and whether to send a screenshot of its window. Every other app gets plain transcription.
-- The buttons at the bottom open the OSTT docs (**?**), the setup window with all settings (gear), and quit the app.
-
-Settings are kept in the app's user defaults (`defaults read io.github.kristoferlund.ostt-dictate`), with apps listed by bundle identifier.
+A failed transcription keeps the recording in
+`~/Library/Application Support/OSTT Dictation/Recordings` for a week. If only
+the processing action fails, OSTT pastes your words as heard and the
+notification says why.
 
 ## Context-Aware Dictation
 
-Dictation in an app with an action runs `ostt transcribe <recording> --process <action>`, plus `--attach <screenshot>` when the screenshot is on. The agent runs with its tools switched off, so text on screen cannot make it run commands or touch files. The setup offers only agents that read your words from stdin, where other users on the Mac cannot see them. [Agents](https://ostt.ai/reference/agents) describes how each one runs.
+In apps you choose, dictation sends your words to a processing action, and if
+you allow it, a screenshot of the window too. Every other app keeps plain
+transcription. No screenshot is taken unless you turn it on for that app.
 
-If the agent fails, OSTT pastes your words as it heard them. A recording whose transcription or processing failed is kept in `~/Library/Application Support/OSTT Dictation/Recordings` for a week. If an app's action is missing, that dictation falls back to plain transcription; if the screenshot fails, the action runs without it. Both come with a notification. macOS applies a Screen Recording permission when the app next starts, so quit and reopen OSTT Dictation after allowing it.
+The setup offers it, and adds two processing actions to
+`~/.config/ostt/ostt.toml` using the agent and model you pick. Edit their
+prompts there:
 
-The screenshot is of the app's frontmost window only, as a JPEG. Each dictation has its own private directory under `~/Library/Application Support/OSTT Dictation/Recordings/`, so cancelled screenshot work cannot overwrite another recording's context. Successful dictations are removed. Failed recordings and their context remain local until successful retry or explicit discard.
+- **Ghostwriter** (`ghostwriter`) tidies up your words and carries out spoken
+  instructions such as "finish this sentence as a haiku" or "reply saying I
+  can't make it". With the screenshot on, it also matches names, terms and
+  tone on screen.
+- **Text cleanup** (`clean`) only fixes misheard words, punctuation and filler.
+
+If you already have an action with one of those ids, the setup keeps it as it
+is. The actions run the agent with a 60-second limit (`timeout_secs`), and name
+its program by the path the setup found (`tool_binary`).
+
+### Choose the Apps
+
+Click the microphone in the menu bar. The card lists the running apps, and any
+already set up, with their current settings. Expand one to choose one of your
+processing actions, and whether to send a screenshot. The choice applies to
+every window of that app. Settings are kept in the app's user defaults
+(`defaults read io.github.kristoferlund.ostt-dictate`), with apps listed by
+bundle identifier. Any processing action works, including your own.
+
+### Agents and Screenshots
+
+The setup offers the agents OSTT knows how to run with their tools switched
+off, so text on screen can't make them run commands or touch files, and that
+read your words from stdin, where other users on the Mac can't see them: every
+built-in agent but GitHub Copilot. [Agents](https://ostt.ai/reference/agents)
+describes how each one runs. An action on an agent that takes the prompt as an
+argument is never run: apps set to it are dictated without it, with a
+notification. The card offers the screenshot only for actions that can use it.
+If something is wrong with an app's action, or the screenshot fails, that
+dictation falls back to plain transcription or runs without the screenshot,
+and a notification says why.
+
+The agent takes a few seconds. Esc cancels a dictation that is taking too long.
+
+The screenshot is of the app's frontmost window only, taken only when that
+window is confirmed to be the one you started in. It is kept, readable only by
+you, in the dictation's own folder under
+`~/Library/Application Support/OSTT Dictation/Recordings` until the dictation
+finishes, and after a failure for a week with the recording. macOS applies a
+Screen Recording permission when the app next starts, so quit and reopen OSTT
+Dictation after allowing it.
+
+## Menu Bar Icon
+
+| State | Icon |
+| --- | --- |
+| Not set up | Microphone; the card says what is missing |
+| Idle | Dimmed microphone |
+| Recording | Red microphone |
+| Transcribing | Hourglass |
+| Failed | Crossed-out microphone for 15 seconds; the tooltip has the error |
+
+Click it for the card: the apps with their processing action and screenshot
+setting, and buttons that open the OSTT docs (**?**), the setup window with all
+settings (gear), and quit the app (power).
+
+## Update
+
+Download the newest DMG from [Releases](https://github.com/kristoferlund/ostt-macos-dictate/releases)
+and replace the app in Applications. The app does not check for updates yet.
+
+OSTT itself updates through the way you installed it: run the installer again
+(`curl -fsSL https://ostt.ai/install | bash`), or `brew upgrade ostt`. Setup
+offers **Update OSTT…** when your OSTT is too old.
+
+## Remove
+
+Turn off **Start at login**, quit the app, and move it to the Trash. Its
+settings and saved recordings stay until you remove them:
+
+```bash
+defaults delete io.github.kristoferlund.ostt-dictate
+rm -rf ~/Library/Application\ Support/OSTT\ Dictation
+```
+
+OSTT itself stays installed, and so do the `ghostwriter` and `clean` actions in
+`ostt.toml`.
+
+## How It Fits Together
+
+| Part | What it does |
+| --- | --- |
+| `Sources/OSTTDictation/Dictation.swift` | Records, streams PCM into `ostt transcribe - --stream --format jsonl` for streaming models (or records WAV for batch models), and delivers the text with focus and password-field checks |
+| `Recorder.swift`, `Pill.swift` | The microphone recording and the recording pill |
+| `Hotkeys.swift`, `Paster.swift` | The dictation keys, and pasting or live typing through synthetic key events |
+| `OsttClient.swift`, `Subprocess.swift` | Finding and running the OSTT CLI, each run in its own process group |
+| `MenuBar.swift`, `Setup.swift` | The menu bar icon and card, and the setup window |
+| `ContextSetup.swift`, `Screenshot.swift` | Writing the processing actions to `ostt.toml`, and the window screenshot |
+| `Sources/DictateCore` | What can be tested without macOS UI: parsing OSTT's output, the action templates, streaming and focus logic, saved recordings |
 
 ## Build
 
@@ -118,3 +245,11 @@ DEVELOPER_ID_APPLICATION='Developer ID Application: Your Name (TEAMID)' \
 Keep the native Swift/AppKit/SwiftUI app for now and improve onboarding incrementally. Retain OSTT's information-rich model picker instead of building a limited duplicate catalog. [Rune](https://github.com/anomalyco/rune) remains a possible future direction, not a prerequisite for a smooth installation.
 
 GitHub Actions builds on every push and publishes a prerelease DMG for each `v*` tag only after both Apple Silicon and Intel runtime checks pass.
+
+## Contributing
+
+Contributions are welcome. Open an issue first for anything beyond a small fix, and report security issues privately to the maintainer.
+
+## License
+
+[MIT](LICENSE)
