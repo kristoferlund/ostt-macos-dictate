@@ -22,7 +22,6 @@ enum Paster {
     /// Command-V, and then restores what the clipboard held.
     @discardableResult
     static func paste(_ text: String) -> Bool {
-        if insertIntoTestEditor(text) { return true }
         let pasteboard = NSPasteboard.general
         let saved = (pasteboard.pasteboardItems ?? []).map { item in
             item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
@@ -71,7 +70,6 @@ enum Paster {
     /// text into shortcuts.
     static func typeText(_ text: String) -> Bool {
         guard !text.isEmpty else { return true }
-        if insertIntoTestEditor(text) { return true }
         guard let source = CGEventSource(stateID: .privateState) else { return false }
 
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -134,12 +132,6 @@ enum Paster {
         guard AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXSubroleAttribute as CFString, &subrole) == .success
         else { return false }
         return (subrole as? String) == kAXSecureTextFieldSubrole
-    }
-
-    private static func insertIntoTestEditor(_ text: String) -> Bool {
-        guard let editor = SetupWindow.focusedTestEditor else { return false }
-        editor.insertText(text, replacementRange: editor.selectedRange())
-        return true
     }
 
     private static func postUnicode(_ units: [UniChar], source: CGEventSource) -> Bool {
