@@ -56,7 +56,7 @@ Below them are the settings:
 
 - **Dictation keys:** **Hold to talk** picks the key (Right Option, Right Command, Right Control, Fn (Globe), or off). **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
 - **Recording:** **Pause music and videos**, on by default.
-- **Typing:** **Live typing**, on by default.
+- **Typing:** **Live typing**, off by default.
 - **Context-aware dictation:** the Ghostwriter and Text cleanup actions and the agent they run on, and Screen Recording for sending a screenshot of the window.
 - **General:** **Start at login** starts the app when you sign in to your Mac.
 
@@ -91,7 +91,7 @@ Right Option also types characters such as `@` and `é`. Typing with it held, or
 a tap shorter than 0.3 seconds, cancels instead of pasting.
 
 When a streaming local model is selected in `ostt model`, OSTT streams audio
-live as you speak. With **Live typing** on, committed words are typed directly
+live as you speak. With **Live typing** turned on (it is off by default), committed words are typed directly
 into the focused window. Focus is re-checked before each chunk: if you switch
 to another window while speaking, live typing pauses so nothing leaks into the
 other app, then catches up automatically when you return to the original window

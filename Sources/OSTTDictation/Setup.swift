@@ -388,7 +388,7 @@ struct SetupView: View {
 
                     section("Typing") {
                         SettingToggle(title: "Live typing",
-                                      detail: "Types words as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up if you return.",
+                                      detail: "Off by default. Types words into the focused window as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up when you return.",
                                       isOn: $settings.liveTyping)
                     }
 
