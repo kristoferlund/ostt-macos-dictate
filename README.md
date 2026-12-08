@@ -67,7 +67,7 @@ dictation needs, each with a check mark once it is in place:
 
 Below them are the settings:
 
-- **Dictation keys:** **Hold to talk** picks the key (Right Option, Right Command, Right Control, Fn (Globe), or off). **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
+- **Dictation keys:** **Hold to talk** picks the key (Right Option, Right Command, Right Control, Fn (Globe), or off). **Tap to start and stop**, off by default, also lets a quick tap start dictation and the next tap stop it. **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
 - **Recording:** **Pause music and videos**, on by default.
 - **Typing:** **Live typing**, off by default.
 - **Context-aware dictation:** the Ghostwriter and Text cleanup actions and the agent they run on, and Screen Recording for sending a screenshot of the window.
@@ -100,8 +100,15 @@ While you dictate, a pill at the bottom of the screen shows a live level meter
 between two buttons: ✕ cancels the recording, and ✓ stops it and transcribes.
 It never takes keyboard focus, so the text lands in the app you were typing in.
 
-Right Option also types characters such as `@` and `é`. Typing with it held, or
-a tap shorter than 0.3 seconds, cancels instead of pasting.
+Right Option also types characters such as `@` and `é`, and still does: the app
+watches the key and never takes it from other apps. Typing with it held, or a
+tap shorter than 0.3 seconds, cancels instead of pasting.
+
+With **Tap to start and stop** on, a tap shorter than 0.3 seconds starts
+dictation and the next tap stops it and pastes. Holding the key longer records
+until you release it; recording then starts once the 0.3 seconds have passed.
+Another key pressed before that, as in `Option+2` for `@`, leaves dictation
+alone.
 
 When a streaming local model is selected in `ostt model`, OSTT streams audio
 live as you speak. With **Live typing** turned on (it is off by default), committed words are typed directly

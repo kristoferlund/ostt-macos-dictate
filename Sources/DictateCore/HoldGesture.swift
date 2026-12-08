@@ -43,45 +43,78 @@ public enum HoldKey: String, CaseIterable, Codable, Identifiable {
     public func isDown(flags: UInt) -> Bool { flags & mask != 0 }
 }
 
-/// Turns presses of the hold key into dictation commands. Holding records and
-/// releasing pastes. A modifier is also used in shortcuts and to type
-/// characters (Option+E), so another key while it is held, or a tap shorter
-/// than a dictation, cancels instead of pasting.
+/// Turns presses of the hold key into dictation commands.
+///
+/// By default holding records and releasing pastes. A modifier is also used
+/// in shortcuts and to type characters (Option+2 types @ in some layouts), so
+/// another key while it is held, or a tap shorter than a dictation, cancels
+/// instead of pasting. The key itself always reaches the app.
+///
+/// With `tapToggles`, a tap starts dictation and the next tap stops it, and
+/// holding past `minimumHold` records until release. The hold starts only
+/// after `minimumHold`, so a character typed with the key never starts,
+/// stops or cancels anything; the caller calls `holdElapsed()` that long
+/// after a press.
 public struct HoldGesture {
-    public enum Command: Equatable { case start, stop, cancel }
+    public enum Command: Equatable { case start, stop, cancel, toggle }
 
     /// Shorter than anyone can say something, longer than a modifier tap.
     public static let minimumHold: TimeInterval = 0.3
 
     private var pressedAt: TimeInterval?
-    /// This press started the recording, as opposed to joining one started
-    /// with the shortcut.
-    private var started = false
+    private var tapToggles = false
+    /// Dictation was recording when the key went down.
+    private var wasRecording = false
+    /// This press started the recording (hold mode), or has been down for
+    /// `minimumHold` (tap mode).
+    private var holding = false
+    /// Another key went down with it: a shortcut or a character.
     private var spoiled = false
 
     public init() {}
 
-    public mutating func press(at time: TimeInterval, recording: Bool) -> Command? {
+    public mutating func press(at time: TimeInterval, recording: Bool, tapToggles: Bool = false) -> Command? {
         // Repeated flagsChanged events for a key already down.
         guard pressedAt == nil else { return nil }
         pressedAt = time
+        self.tapToggles = tapToggles
+        wasRecording = recording
         spoiled = false
-        started = !recording
-        return started ? .start : nil
+        if tapToggles {
+            holding = false
+            return nil
+        }
+        holding = !recording
+        return holding ? .start : nil
+    }
+
+    /// `minimumHold` has passed since the press. Only tap mode uses it.
+    public mutating func holdElapsed() -> Command? {
+        guard tapToggles, pressedAt != nil, !holding, !spoiled else { return nil }
+        holding = true
+        // A hold during a recording started elsewhere stops it on release.
+        return wasRecording ? nil : .start
     }
 
     /// Another key went down.
     public mutating func otherKey() -> Command? {
         guard pressedAt != nil, !spoiled else { return nil }
         spoiled = true
-        return started ? .cancel : nil
+        // Typing while this key records must never paste the keyboard.
+        return holding && !wasRecording ? .cancel : nil
     }
 
     public mutating func release(at time: TimeInterval) -> Command? {
         guard let pressed = pressedAt else { return nil }
         pressedAt = nil
         if spoiled { return nil }
-        if started && time - pressed < Self.minimumHold { return .cancel }
+        let tap = time - pressed < Self.minimumHold
+        if tapToggles {
+            if holding { return .stop }
+            // A press whose timer had not fired yet is too long for a tap.
+            return tap ? .toggle : nil
+        }
+        if holding && tap { return .cancel }
         return .stop
     }
 }
