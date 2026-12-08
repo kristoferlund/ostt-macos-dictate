@@ -15,9 +15,18 @@ and lives in the menu bar.
 
 📖 **[Documentation](https://ostt.ai/guide/plugins/macos)** · [OSTT](https://github.com/kristoferlund/ostt)
 
+## Download
+
+**[⬇ Download OSTT Dictation for macOS](https://github.com/kristoferlund/ostt-macos-dictate/releases/latest/download/OSTT-Dictation.dmg)** (DMG, macOS 15 or later, Apple Silicon and Intel)
+
+Open the DMG, drag **OSTT Dictation** into Applications, and open it. The setup
+window walks you through the rest. All versions are on the
+[Releases](https://github.com/kristoferlund/ostt-macos-dictate/releases) page.
+
 > **Beta.** The app works and you can use it today, but it is still in beta. The
 > builds are not yet signed with an Apple Developer ID or notarized, so macOS
-> blocks the first launch; see [Install](#install).
+> blocks the first launch: go to **System Settings > Privacy & Security** and
+> click **Open Anyway**. See [Install](#install) for the details.
 
 ## Features
 
@@ -40,10 +49,10 @@ and lives in the menu bar.
 
 ## Install
 
-Download the DMG from [Releases](https://github.com/kristoferlund/ostt-macos-dictate/releases),
+[Download the DMG](https://github.com/kristoferlund/ostt-macos-dictate/releases/latest/download/OSTT-Dictation.dmg) from the latest release,
 drag **OSTT Dictation** into Applications, and open it.
 
-The releases are test builds and are **not notarized** yet. If macOS blocks the
+The releases are beta builds and are **not notarized** yet. If macOS blocks the
 first launch, go to **System Settings > Privacy & Security > Open Anyway**.
 
 The setup window opens. It starts with **Get started**, the four things
@@ -248,7 +257,7 @@ This is optional for test builds. To enable notarization later, an active Apple 
 | `APPLE_TEAM_ID` | Developer team ID |
 | `APPLE_APP_PASSWORD` | App-specific password for that Apple account |
 
-When configured, CI imports these into a temporary keychain, signs the app with hardened runtime and a secure timestamp, notarizes and staples the app, then signs, notarizes and staples the DMG. Signing credentials are removed after the build. Pull requests never import signing credentials. Missing credentials do not block CI or tagged prereleases; release notes explicitly identify unnotarized test builds. If configured signing/notarization fails, CI still fails rather than silently downgrading the build.
+When configured, CI imports these into a temporary keychain, signs the app with hardened runtime and a secure timestamp, notarizes and staples the app, then signs, notarizes and staples the DMG. Signing credentials are removed after the build. Pull requests never import signing credentials. Missing credentials do not block CI or tagged releases; release notes explicitly identify unnotarized builds. If configured signing/notarization fails, CI still fails rather than silently downgrading the build.
 
 Switching from the old self-signed identity to Developer ID may require granting permissions once again.
 
@@ -264,7 +273,7 @@ DEVELOPER_ID_APPLICATION='Developer ID Application: Your Name (TEAMID)' \
 
 Keep the native Swift/AppKit/SwiftUI app for now and improve onboarding incrementally. Retain OSTT's information-rich model picker instead of building a limited duplicate catalog. [Rune](https://github.com/anomalyco/rune) remains a possible future direction, not a prerequisite for a smooth installation.
 
-GitHub Actions builds on every push and publishes a prerelease DMG for each `v*` tag only after both Apple Silicon and Intel runtime checks pass.
+GitHub Actions builds on every push and publishes a release, marked Latest, with the DMG for each `v*` tag only after both Apple Silicon and Intel runtime checks pass. Each release also carries the DMG as `OSTT-Dictation.dmg`, so `releases/latest/download/OSTT-Dictation.dmg` always gets the newest one.
 
 ## Contributing
 

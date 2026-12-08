@@ -158,15 +158,18 @@ jobs:
         with:
           name: OSTT-Dictation
           path: release
-      - name: Release test DMG
+      - name: Release the DMG
         env:
           GH_TOKEN: ${{ github.token }}
           NOTARIZED: ${{ needs.build.outputs.notarized }}
         run: |
-          notes='Uses the OSTT CLI installed on your Mac. Open Setup to install OSTT and choose a model.'
+          notes='Beta. Uses the OSTT CLI installed on your Mac. Open Setup to install OSTT and choose a model.'
           if [[ $NOTARIZED == 1 ]]; then
             notes="$notes Signed with Developer ID and notarized by Apple."
           else
-            notes="$notes This test build is NOT notarized by Apple. On first launch, use System Settings > Privacy & Security > Open Anyway if macOS blocks it."
+            notes="$notes This build is NOT notarized by Apple yet. On first launch, use System Settings > Privacy & Security > Open Anyway if macOS blocks it."
           fi
-          gh release create "$GITHUB_REF_NAME" release/*.dmg --repo "$GITHUB_REPOSITORY" --prerelease --title "OSTT Dictation ${GITHUB_REF_NAME#v}" --notes "$notes"
+          # A full release, so GitHub lists it as Latest. The unversioned copy
+          # keeps releases/latest/download/OSTT-Dictation.dmg working for the README.
+          cp release/OSTT-Dictation-*.dmg release/OSTT-Dictation.dmg
+          gh release create "$GITHUB_REF_NAME" release/*.dmg --repo "$GITHUB_REPOSITORY" --latest --title "OSTT Dictation ${GITHUB_REF_NAME#v}" --notes "$notes"
