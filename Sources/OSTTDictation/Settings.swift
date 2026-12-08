@@ -43,7 +43,9 @@ final class Settings: ObservableObject {
         apps = Self.load([String: AppSetting].self, "apps", defaults) ?? [:]
         holdKey = defaults.string(forKey: "holdKey").flatMap(HoldKey.init(rawValue:)) ?? .rightOption
         toggleShortcut = Self.load(Shortcut.self, "toggleShortcut", defaults)
-        liveTyping = defaults.object(forKey: "liveTyping") as? Bool ?? true
+        // Off unless turned on: typing goes to whichever window has focus.
+        // A choice made before this default changed is kept.
+        liveTyping = defaults.object(forKey: "liveTyping") as? Bool ?? false
         pauseMedia = defaults.object(forKey: "pauseMedia") as? Bool ?? true
     }
 

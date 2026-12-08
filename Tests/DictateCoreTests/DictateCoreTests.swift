@@ -5,45 +5,83 @@ import Testing
 @Suite struct HoldGestureTests {
     @Test func holdingRecordsAndReleasingPastes() {
         var gesture = HoldGesture()
-        #expect(gesture.press(at: 10, recording: false) == .start)
+        #expect(gesture.press(at: 10, recording: false) == nil)
+        #expect(gesture.holdElapsed() == .start)
         #expect(gesture.release(at: 12) == .stop)
     }
 
-    // Right Option is also how characters such as é and @ are typed; that must
-    // never paste a recording of the keyboard.
-    @Test func typingWithTheKeyHeldCancelsAndTheReleaseDoesNothing() {
+    @Test func aTapToggles() {
         var gesture = HoldGesture()
-        #expect(gesture.press(at: 10, recording: false) == .start)
+        #expect(gesture.press(at: 10, recording: false) == nil)
+        #expect(gesture.release(at: 10.1) == .toggle)
+        // The next tap, during the recording, toggles it off.
+        #expect(gesture.press(at: 15, recording: true) == nil)
+        #expect(gesture.release(at: 15.1) == .toggle)
+    }
+
+    // Right Option is also how characters such as é and @ are typed: a quick
+    // chord never starts, stops or cancels dictation.
+    @Test func aCharacterTypedWithTheKeyDoesNothing() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false) == nil)
+        #expect(gesture.otherKey() == nil)
+        #expect(gesture.holdElapsed() == nil)
+        #expect(gesture.release(at: 12) == nil)
+    }
+
+    @Test func aCharacterTypedDuringATappedRecordingLeavesItAlone() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: true) == nil)
+        #expect(gesture.otherKey() == nil)
+        #expect(gesture.release(at: 10.1) == nil)
+    }
+
+    // Typing while a hold records must never paste a recording of the keyboard.
+    @Test func typingDuringAHoldCancelsAndTheReleaseDoesNothing() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false) == nil)
+        #expect(gesture.holdElapsed() == .start)
         #expect(gesture.otherKey() == .cancel)
         #expect(gesture.otherKey() == nil)
         #expect(gesture.release(at: 12) == nil)
     }
 
-    @Test func aTapCancelsInsteadOfTranscribingSilence() {
-        var gesture = HoldGesture()
-        #expect(gesture.press(at: 10, recording: false) == .start)
-        #expect(gesture.release(at: 10.1) == .cancel)
-    }
-
-    // Started with the shortcut, a recording is stopped by press and release
-    // of the hold key, however short.
-    @Test func pressingDuringARecordingStartedElsewhereStopsIt() {
+    // Started with the shortcut or a tap, a recording is stopped by holding
+    // the key too.
+    @Test func holdingDuringARecordingStopsItOnRelease() {
         var gesture = HoldGesture()
         #expect(gesture.press(at: 10, recording: true) == nil)
-        #expect(gesture.release(at: 10.05) == .stop)
+        #expect(gesture.holdElapsed() == nil)
+        #expect(gesture.release(at: 11) == .stop)
     }
 
-    @Test func typingDuringARecordingStartedElsewhereLeavesItAlone() {
+    @Test func typingDuringAHoldInARecordingStartedElsewhereLeavesItAlone() {
         var gesture = HoldGesture()
         #expect(gesture.press(at: 10, recording: true) == nil)
+        #expect(gesture.holdElapsed() == nil)
         #expect(gesture.otherKey() == nil)
         #expect(gesture.release(at: 11) == nil)
     }
 
+    @Test func aLongPressWhoseTimerHasNotFiredDoesNothing() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false) == nil)
+        #expect(gesture.release(at: 10.5) == nil)
+    }
+
+    @Test func aLateTimerAfterReleaseDoesNothing() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false) == nil)
+        #expect(gesture.release(at: 10.1) == .toggle)
+        #expect(gesture.holdElapsed() == nil)
+    }
+
     @Test func repeatedPressEventsAreIgnored() {
         var gesture = HoldGesture()
-        #expect(gesture.press(at: 10, recording: false) == .start)
+        #expect(gesture.press(at: 10, recording: false) == nil)
+        #expect(gesture.holdElapsed() == .start)
         #expect(gesture.press(at: 10.5, recording: true) == nil)
+        #expect(gesture.holdElapsed() == nil)
         #expect(gesture.release(at: 12) == .stop)
         #expect(gesture.release(at: 12.1) == nil)
     }
