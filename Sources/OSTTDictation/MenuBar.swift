@@ -419,6 +419,13 @@ struct KeysSection: View {
                 .labelsHidden()
                 .frame(width: Self.controlWidth)
             }
+            if settings.holdKey != .off {
+                GridRow {
+                    Text("")
+                    Toggle("Tap to start and stop", isOn: $settings.tapToggles)
+                        .help("A quick tap starts dictation and the next tap stops it. Holding still records until you release. The key keeps working for shortcuts and characters.")
+                }
+            }
             GridRow {
                 Text("Start/stop")
                 ShortcutRecorder(shortcut: Binding(get: { settings.toggleShortcut }, set: {

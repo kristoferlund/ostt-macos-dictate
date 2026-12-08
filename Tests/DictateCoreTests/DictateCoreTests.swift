@@ -48,6 +48,74 @@ import Testing
         #expect(gesture.release(at: 12.1) == nil)
     }
 
+    @Test func holdModeIgnoresTheHoldTimer() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false) == .start)
+        #expect(gesture.holdElapsed() == nil)
+        #expect(gesture.release(at: 12) == .stop)
+    }
+
+    // Tap to start and stop, when turned on.
+
+    @Test func tapModeHoldingRecordsAndReleasingPastes() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false, tapToggles: true) == nil)
+        #expect(gesture.holdElapsed() == .start)
+        #expect(gesture.release(at: 12) == .stop)
+    }
+
+    @Test func tapModeATapToggles() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false, tapToggles: true) == nil)
+        #expect(gesture.release(at: 10.1) == .toggle)
+        #expect(gesture.press(at: 15, recording: true, tapToggles: true) == nil)
+        #expect(gesture.release(at: 15.1) == .toggle)
+    }
+
+    // Option+2 types @: a quick chord never starts, stops or cancels anything.
+    @Test func tapModeACharacterTypedWithTheKeyDoesNothing() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false, tapToggles: true) == nil)
+        #expect(gesture.otherKey() == nil)
+        #expect(gesture.holdElapsed() == nil)
+        #expect(gesture.release(at: 12) == nil)
+    }
+
+    @Test func tapModeACharacterTypedDuringARecordingLeavesItAlone() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: true, tapToggles: true) == nil)
+        #expect(gesture.otherKey() == nil)
+        #expect(gesture.release(at: 10.1) == nil)
+    }
+
+    @Test func tapModeTypingDuringAHoldCancels() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false, tapToggles: true) == nil)
+        #expect(gesture.holdElapsed() == .start)
+        #expect(gesture.otherKey() == .cancel)
+        #expect(gesture.release(at: 12) == nil)
+    }
+
+    @Test func tapModeHoldingDuringARecordingStopsItOnRelease() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: true, tapToggles: true) == nil)
+        #expect(gesture.holdElapsed() == nil)
+        #expect(gesture.release(at: 11) == .stop)
+    }
+
+    @Test func tapModeALongPressWhoseTimerHasNotFiredDoesNothing() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false, tapToggles: true) == nil)
+        #expect(gesture.release(at: 10.5) == nil)
+    }
+
+    @Test func tapModeALateTimerAfterReleaseDoesNothing() {
+        var gesture = HoldGesture()
+        #expect(gesture.press(at: 10, recording: false, tapToggles: true) == nil)
+        #expect(gesture.release(at: 10.1) == .toggle)
+        #expect(gesture.holdElapsed() == nil)
+    }
+
     @Test func onlyTheRightHandKeyCounts() {
         // Left Option sets the device mask 0x20, right Option 0x40.
         #expect(!HoldKey.rightOption.isDown(flags: 0x80000 | 0x20))

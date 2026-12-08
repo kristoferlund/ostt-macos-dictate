@@ -17,6 +17,12 @@ final class Settings: ObservableObject {
         didSet { defaults.set(holdKey.rawValue, forKey: "holdKey") }
     }
 
+    /// A tap of the hold key starts dictation and the next tap stops it;
+    /// holding still records until release. Off: hold only.
+    @Published var tapToggles: Bool {
+        didSet { defaults.set(tapToggles, forKey: "tapToggles") }
+    }
+
     @Published var toggleShortcut: Shortcut? {
         didSet { save(toggleShortcut, "toggleShortcut") }
     }
@@ -43,6 +49,7 @@ final class Settings: ObservableObject {
         apps = Self.load([String: AppSetting].self, "apps", defaults) ?? [:]
         holdKey = defaults.string(forKey: "holdKey").flatMap(HoldKey.init(rawValue:)) ?? .rightOption
         toggleShortcut = Self.load(Shortcut.self, "toggleShortcut", defaults)
+        tapToggles = defaults.bool(forKey: "tapToggles")
         // Off unless turned on: typing goes to whichever window has focus.
         // A choice made before this default changed is kept.
         liveTyping = defaults.object(forKey: "liveTyping") as? Bool ?? false

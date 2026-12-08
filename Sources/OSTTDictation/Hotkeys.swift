@@ -13,6 +13,8 @@ final class Hotkeys {
     private let dictation: Dictation
     private let settings: Settings
     private var gesture = HoldGesture()
+    /// With tap to start and stop, fires `minimumHold` after the key went down.
+    private var holdTimer: Timer?
     /// The hold key went down while dictation could not start. Only a
     /// deliberate hold reports why: the key is also used for typing.
     private var heldWhileUnready = false
@@ -70,8 +72,19 @@ final class Hotkeys {
         switch event.type {
         case .flagsChanged where event.keyCode == key.keyCode:
             if key.isDown(flags: event.modifierFlags.rawValue) {
-                command = gesture.press(at: event.timestamp, recording: dictation.phase == .recording)
+                command = gesture.press(at: event.timestamp, recording: dictation.phase == .recording,
+                                        tapToggles: settings.tapToggles)
+                if settings.tapToggles && holdTimer == nil {
+                    holdTimer = Timer.scheduledTimer(withTimeInterval: HoldGesture.minimumHold, repeats: false) { _ in
+                        MainActor.assumeIsolated {
+                            self.holdTimer = nil
+                            self.run(self.gesture.holdElapsed())
+                        }
+                    }
+                }
             } else {
+                holdTimer?.invalidate()
+                holdTimer = nil
                 command = gesture.release(at: event.timestamp)
             }
         case .keyDown:
@@ -82,6 +95,10 @@ final class Hotkeys {
         default:
             command = nil
         }
+        run(command)
+    }
+
+    private func run(_ command: HoldGesture.Command?) {
         switch command {
         case .start:
             if !dictation.canStart {
@@ -97,6 +114,9 @@ final class Hotkeys {
             } else {
                 dictation.stop()
             }
+        case .toggle:
+            // When dictation cannot start, this fails saying what is missing.
+            dictation.toggle()
         case .cancel:
             heldWhileUnready = false
             // Only the recording this key started; never a transcription.
