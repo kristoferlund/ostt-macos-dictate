@@ -13,7 +13,11 @@ already use, reads the window and writes the reply.
 It is the macOS counterpart of [OSTT Dictation for Omarchy](https://github.com/kristoferlund/ostt-omarchy-dictate),
 and lives in the menu bar.
 
-📖 **[Documentation](https://ostt.ai/guide/plugins)** · [OSTT](https://github.com/kristoferlund/ostt)
+📖 **[Documentation](https://ostt.ai/guide/plugins/macos)** · [OSTT](https://github.com/kristoferlund/ostt)
+
+> **Beta.** The app works and you can use it today, but it is still in beta. The
+> builds are not yet signed with an Apple Developer ID or notarized, so macOS
+> blocks the first launch; see [Install](#install).
 
 ## Features
 
