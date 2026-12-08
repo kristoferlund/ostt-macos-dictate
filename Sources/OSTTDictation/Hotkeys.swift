@@ -2,8 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import DictateCore
 
-/// Turns the dictation key (tap to toggle, hold to talk) and the shortcuts
-/// into dictation commands.
+/// Turns the hold-to-talk key and the shortcuts into dictation commands.
 ///
 /// The hold key is a modifier, which Carbon hotkeys cannot register on its
 /// own, so it is watched with an event monitor; that needs Accessibility.
@@ -14,8 +13,6 @@ final class Hotkeys {
     private let dictation: Dictation
     private let settings: Settings
     private var gesture = HoldGesture()
-    /// Fires `minimumHold` after the dictation key went down.
-    private var holdTimer: Timer?
     /// The hold key went down while dictation could not start. Only a
     /// deliberate hold reports why: the key is also used for typing.
     private var heldWhileUnready = false
@@ -74,17 +71,7 @@ final class Hotkeys {
         case .flagsChanged where event.keyCode == key.keyCode:
             if key.isDown(flags: event.modifierFlags.rawValue) {
                 command = gesture.press(at: event.timestamp, recording: dictation.phase == .recording)
-                if holdTimer == nil {
-                    holdTimer = Timer.scheduledTimer(withTimeInterval: HoldGesture.minimumHold, repeats: false) { _ in
-                        MainActor.assumeIsolated {
-                            self.holdTimer = nil
-                            self.run(self.gesture.holdElapsed())
-                        }
-                    }
-                }
             } else {
-                holdTimer?.invalidate()
-                holdTimer = nil
                 command = gesture.release(at: event.timestamp)
             }
         case .keyDown:
@@ -95,10 +82,6 @@ final class Hotkeys {
         default:
             command = nil
         }
-        run(command)
-    }
-
-    private func run(_ command: HoldGesture.Command?) {
         switch command {
         case .start:
             if !dictation.canStart {
@@ -114,9 +97,6 @@ final class Hotkeys {
             } else {
                 dictation.stop()
             }
-        case .toggle:
-            // When dictation cannot start, this fails saying what is missing.
-            dictation.toggle()
         case .cancel:
             heldWhileUnready = false
             // Only the recording this key started; never a transcription.

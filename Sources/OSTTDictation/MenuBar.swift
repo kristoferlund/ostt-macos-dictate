@@ -404,7 +404,7 @@ private struct AppRowView: View {
     }
 }
 
-/// The dictation key (tap or hold) and the start/stop shortcut.
+/// The hold-to-talk key and the start/stop shortcut.
 struct KeysSection: View {
     @ObservedObject var settings: Settings
     let hotkeys: Hotkeys
@@ -412,7 +412,7 @@ struct KeysSection: View {
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
             GridRow {
-                Text("Tap or hold")
+                Text("Hold to talk")
                 Picker("", selection: $settings.holdKey) {
                     ForEach(HoldKey.allCases) { Text($0.title).tag($0) }
                 }
