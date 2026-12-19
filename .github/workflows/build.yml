@@ -163,7 +163,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NOTARIZED: ${{ needs.build.outputs.notarized }}
         run: |
-          notes='Beta. Uses the OSTT CLI installed on your Mac. Open Setup to install OSTT and choose a model.'
+          notes='For macOS 15 or later on Apple Silicon and Intel. Drag OSTT Dictation into Applications, open it, and follow [Setup](https://ostt.ai/guide/plugins/macos#install) to install OSTT or use your existing CLI and models.'
           if [[ $NOTARIZED == 1 ]]; then
             notes="$notes Signed with Developer ID and notarized by Apple."
           else

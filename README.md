@@ -23,7 +23,7 @@ Open the DMG, drag **OSTT Dictation** into Applications, and open it. The setup
 window walks you through the rest. All versions are on the
 [Releases](https://github.com/kristoferlund/ostt-macos-dictate/releases) page.
 
-> **Beta.** Starting with v0.2.9, the app and DMG are signed with Developer ID
+> Starting with v0.2.9, the app and DMG are signed with Developer ID
 > and notarized by Apple. See [Install](#install) for first-time permissions.
 
 ## Features
@@ -255,7 +255,7 @@ Local builds without a certificate are signed ad hoc, so macOS asks for permissi
 
 ### Developer ID signing and notarization
 
-This is optional for test builds. To enable notarization later, an active Apple Developer Program membership is required. Create/export a **Developer ID Application** certificate and private key as a password-protected `.p12`, then add these repository Actions secrets:
+Official releases use Apple notarization. This is optional for test builds. To configure it, you need an active Apple Developer Program membership. Export a **Developer ID Application** certificate and private key as a password-protected `.p12`, then add these repository Actions secrets:
 
 | Secret | Value |
 | --- | --- |
