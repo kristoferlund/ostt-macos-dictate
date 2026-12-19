@@ -67,7 +67,7 @@ final class SetupModel: ObservableObject {
     @Published var modelInfo: CurrentModel?
     var model: String? { modelInfo?.model }
     @Published var modelError: String?
-    @Published var permissions: [Permission: Bool] = [:]
+    @Published var permissions: [Permission: Permission.Access] = [:]
     @Published var actions: [ProcessAction] = []
     @Published var agents: [Agent] = []
     @Published var agentsError: String?
@@ -103,7 +103,7 @@ final class SetupModel: ObservableObject {
 
     var ready: Bool {
         if case .ready = ostt, model != nil {
-            return Permission.allCases.filter(\.required).allSatisfy { permissions[$0] == true }
+            return Permission.allCases.filter(\.required).allSatisfy { permissions[$0] == .granted }
         }
         return false
     }
@@ -132,6 +132,7 @@ final class SetupModel: ObservableObject {
     /// Re-checks permissions and model changes while Settings is open.
     func start() {
         timer?.invalidate()
+        readPermissions()
         Task { await refreshOstt() }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -150,8 +151,8 @@ final class SetupModel: ObservableObject {
     }
 
     private func readPermissions() {
-        var current: [Permission: Bool] = [:]
-        for permission in Permission.allCases { current[permission] = permission.granted }
+        var current: [Permission: Permission.Access] = [:]
+        for permission in Permission.allCases { current[permission] = permission.access }
         if current != permissions {
             permissions = current
             onChange()
@@ -365,11 +366,11 @@ struct SetupView: View {
                         Divider()
                         modelRow
                         ForEach(Permission.allCases.filter(\.required)) { permission in
-                            let granted = model.permissions[permission] == true
+                            let access = model.permissions[permission] ?? .missing
                             Divider()
-                            Row(done: granted, title: permission.title,
-                                detail: granted ? permission.purpose : permission.guidance) {
-                                if !granted {
+                            Row(done: access == .granted, title: permission.title,
+                                detail: permission.guidance(for: access)) {
+                                if access != .granted {
                                     Button(permission.actionTitle) { permission.request() }
                                 }
                             }
@@ -397,7 +398,7 @@ struct SetupView: View {
                         actionsRow
                         Divider()
                         Row(done: nil, title: Permission.screenRecording.title, detail: Permission.screenRecording.purpose) {
-                            if model.permissions[.screenRecording] == true {
+                            if model.permissions[.screenRecording] == .granted {
                                 Button("Open Settings…") { Permission.screenRecording.openSettings() }
                             } else {
                                 Button(Permission.screenRecording.actionTitle) {

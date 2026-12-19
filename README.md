@@ -60,7 +60,7 @@ dictation needs, each with a check mark once it is in place:
 | Microphone | To hear you. |
 | System & App Protection Override (formerly Accessibility) | To notice the hold-to-talk key and paste into the focused app. |
 
-On **macOS 27.3 or later**, **Open Settings…** takes you directly to **Privacy & Security > System & App Protection Override**. Click **+** and select **OSTT Dictation** in Applications if it isn't listed. If macOS offers **Choose Apps**, you can limit access to the apps you dictate into. If OSTT Dictation is already listed but Setup still shows no check mark, quit and reopen OSTT Dictation. See [Apple's guide to app access](https://support.apple.com/en-us/149699).
+On **macOS 27.3 or later**, **Open Settings…** takes you directly to **Privacy & Security > System & App Protection Override**. Click **+** and select **OSTT Dictation** in Applications if it isn't listed. Hold-to-talk and automatic paste use system-wide keyboard events. With **Choose Apps** access only, use the **Start/stop** shortcut and paste the transcription with **⌘V**. See [Apple's guide to app access](https://support.apple.com/en-us/149699).
 
 On macOS 27.0–27.2, look for **Device Control and Data Access**. Earlier versions call it **Accessibility**.
 
