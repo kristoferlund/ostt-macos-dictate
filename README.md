@@ -23,10 +23,8 @@ Open the DMG, drag **OSTT Dictation** into Applications, and open it. The setup
 window walks you through the rest. All versions are on the
 [Releases](https://github.com/kristoferlund/ostt-macos-dictate/releases) page.
 
-> **Beta.** The app works and you can use it today, but it is still in beta. The
-> builds are not yet signed with an Apple Developer ID or notarized, so macOS
-> blocks the first launch: go to **System Settings > Privacy & Security** and
-> click **Open Anyway**. See [Install](#install) for the details.
+> **Beta.** Starting with v0.2.9, the app and DMG are signed with Developer ID
+> and notarized by Apple. See [Install](#install) for first-time permissions.
 
 ## Features
 
@@ -52,9 +50,6 @@ window walks you through the rest. All versions are on the
 [Download the DMG](https://github.com/kristoferlund/ostt-macos-dictate/releases/latest/download/OSTT-Dictation.dmg) from the latest release,
 drag **OSTT Dictation** into Applications, and open it.
 
-The releases are beta builds and are **not notarized** yet. If macOS blocks the
-first launch, go to **System Settings > Privacy & Security > Open Anyway**.
-
 The setup window opens. It starts with **Get started**, the four things
 dictation needs, each with a check mark once it is in place:
 
@@ -63,7 +58,13 @@ dictation needs, each with a check mark once it is in place:
 | OSTT command-line app | Does the recording, transcription and processing. Setup looks for `~/.local/bin/ostt`, then your login shell's PATH and common Homebrew locations. **Install OSTT…** or **Update OSTT…** runs the official installer in Terminal; nothing is installed without you. |
 | Transcription model | **Choose Model…** offers Parakeet Ultra, Whisper Small and Whisper Base, then downloads and selects your choice. **Other Model…** opens the full `ostt model` picker in Terminal. If a model is already selected, Setup shows it with a **Select Model…** button. |
 | Microphone | To hear you. |
-| Accessibility | To notice the hold-to-talk key and paste into the focused app. |
+| System & App Protection Override (formerly Accessibility) | To notice the hold-to-talk key and paste into the focused app. |
+
+On **macOS 27.3 or later**, **Open Settings…** takes you directly to **Privacy & Security > System & App Protection Override**. Click **+** and select **OSTT Dictation** in Applications if it isn't listed. If macOS offers **Choose Apps**, you can limit access to the apps you dictate into. If OSTT Dictation is already listed but Setup still shows no check mark, quit and reopen OSTT Dictation. See [Apple's guide to app access](https://support.apple.com/en-us/149699).
+
+On macOS 27.0–27.2, look for **Device Control and Data Access**. Earlier versions call it **Accessibility**.
+
+**Upgrading from v0.2.8 or earlier?** The signing identity changed in v0.2.9. If access still isn't recognized after reopening the app, quit it, remove only the old OSTT Dictation entry with **−**, then use **+** to add the copy in Applications.
 
 Below them are the settings:
 

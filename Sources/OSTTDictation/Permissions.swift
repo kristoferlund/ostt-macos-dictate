@@ -11,7 +11,10 @@ enum Permission: CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .microphone: return "Microphone"
-        case .accessibility: return "Accessibility"
+        case .accessibility:
+            if #available(macOS 27.3, *) { return "System & App Protection Override" }
+            if #available(macOS 27, *) { return "Device Control and Data Access" }
+            return "Accessibility"
         case .screenRecording: return "Screen Recording"
         }
     }
@@ -27,11 +30,19 @@ enum Permission: CaseIterable, Identifiable {
     var required: Bool { self != .screenRecording }
 
     @MainActor var actionTitle: String {
+        shouldPrompt ? "Allow…" : "Open Settings…"
+    }
+
+    @MainActor private var shouldPrompt: Bool {
         switch self {
         case .microphone:
-            return AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined ? "Allow…" : "Open Settings…"
-        case .accessibility, .screenRecording:
-            return Self.prompted.contains(self) ? "Open Settings…" : "Allow…"
+            return AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
+        case .accessibility:
+            // From 27.3, users add the app in Settings. The AX prompt can silently do nothing.
+            if #available(macOS 27.3, *) { return false }
+            return !Self.prompted.contains(self)
+        case .screenRecording:
+            return !Self.prompted.contains(self)
         }
     }
 
@@ -42,6 +53,9 @@ enum Permission: CaseIterable, Identifiable {
                 ? "Microphone access is off. Open Settings and turn on OSTT Dictation."
                 : purpose
         case .accessibility:
+            if #available(macOS 27.3, *) {
+                return "For hold-to-talk and pasting. In Settings, click + to add OSTT Dictation from Applications. If it’s already listed, quit and reopen OSTT Dictation."
+            }
             return "To use the dictation key and paste text. In Privacy & Security, turn on OSTT Dictation; macOS may ask for your Mac password or Touch ID."
         case .screenRecording: return purpose
         }
@@ -57,29 +71,22 @@ enum Permission: CaseIterable, Identifiable {
 
     @MainActor private static var prompted: Set<Permission> = []
 
-    /// Asks macOS: the first time, its own prompt, which also lists the app in
-    /// System Settings and offers to open it; after that, the settings pane.
     @MainActor
     func request() {
+        guard shouldPrompt else {
+            openSettings()
+            return
+        }
+        Self.prompted.insert(self)
         switch self {
         case .microphone:
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .audio) { _ in }
-                return
-            }
+            AVCaptureDevice.requestAccess(for: .audio) { _ in }
         case .accessibility:
-            if Self.prompted.insert(self).inserted {
-                let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                _ = AXIsProcessTrustedWithOptions(options)
-                return
-            }
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
         case .screenRecording:
-            if Self.prompted.insert(self).inserted {
-                _ = CGRequestScreenCaptureAccess()
-                return
-            }
+            _ = CGRequestScreenCaptureAccess()
         }
-        openSettings()
     }
 
     @MainActor

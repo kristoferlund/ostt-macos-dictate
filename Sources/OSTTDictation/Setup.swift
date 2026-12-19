@@ -365,10 +365,11 @@ struct SetupView: View {
                         Divider()
                         modelRow
                         ForEach(Permission.allCases.filter(\.required)) { permission in
+                            let granted = model.permissions[permission] == true
                             Divider()
-                            Row(done: model.permissions[permission] == true,
-                                title: permission.title, detail: permission.guidance) {
-                                if model.permissions[permission] != true {
+                            Row(done: granted, title: permission.title,
+                                detail: granted ? permission.purpose : permission.guidance) {
+                                if !granted {
                                     Button(permission.actionTitle) { permission.request() }
                                 }
                             }
