@@ -155,7 +155,7 @@ its program by the path the setup found (`tool_binary`).
 
 ### Choose the Apps
 
-Click the microphone in the menu bar. The card lists the running apps, and any
+Click the OSTT waveform in the menu bar. The card lists the running apps, and any
 already set up, with their current settings. Expand one to choose one of your
 processing actions, and whether to send a screenshot. The choice applies to
 every window of that app. Settings are kept in the app's user defaults
@@ -189,11 +189,11 @@ Dictation after allowing it.
 
 | State | Icon |
 | --- | --- |
-| Not set up | Microphone; the card says what is missing |
-| Idle | Dimmed microphone |
-| Recording | Red microphone |
+| Not set up | OSTT waveform; the card links to Setup |
+| Idle | OSTT waveform |
+| Recording | Red OSTT waveform |
 | Transcribing | Hourglass |
-| Failed | Crossed-out microphone for 15 seconds; the tooltip has the error |
+| Failed | Orange warning triangle for 15 seconds; the tooltip has the error |
 
 Click it for the card: the apps with their processing action and screenshot
 setting, and buttons that open the OSTT docs (**?**), the setup window with all
@@ -201,7 +201,7 @@ settings (gear), and quit the app (power).
 
 ## Update
 
-When a new version is available, a dot appears on the microphone in the menu
+When a new version is available, a dot appears on the OSTT waveform in the menu
 bar, and the card offers **Download…**, which opens the release. Replace the app
 in Applications with the one in the new DMG. The app checks GitHub's list of
 releases a minute after it starts, then every six hours; it sends nothing but

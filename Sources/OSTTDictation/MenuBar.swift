@@ -4,7 +4,7 @@ import Combine
 import DictateCore
 import SwiftUI
 
-/// The microphone in the menu bar. It shows the dictation's state; clicking it
+/// The OSTT waveform in the menu bar. It shows the dictation's state; clicking it
 /// opens the card with the per-app settings and the keys.
 @MainActor
 final class MenuBar: NSObject, NSPopoverDelegate {
@@ -35,41 +35,46 @@ final class MenuBar: NSObject, NSPopoverDelegate {
 
     func show(_ phase: Dictation.Phase) {
         guard let button = item.button else { return }
-        let symbol: String
-        var tint: NSColor?
+        let image: NSImage?
         switch phase {
         case .idle:
-            symbol = "mic"
             button.toolTip = update.map { "OSTT Dictation · version \($0.version) is available" } ?? "OSTT Dictation"
+            image = Self.waveform(recording: false, update: update != nil)
         case .recording:
-            symbol = "mic.fill"
-            tint = .systemRed
             button.toolTip = "Recording"
+            image = Self.waveform(recording: true, update: false)
         case .transcribing:
-            symbol = "hourglass"
             button.toolTip = "Transcribing"
+            image = NSImage(systemSymbolName: "hourglass", accessibilityDescription: button.toolTip)
         case .failed(let message):
-            symbol = "mic.slash"
-            tint = .systemOrange
             button.toolTip = message
+            image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: message)
         }
-        var image = NSImage(systemSymbolName: symbol, accessibilityDescription: button.toolTip)
-        if phase == .idle, update != nil, let plain = image { image = Self.withDot(plain) }
-        image?.isTemplate = tint == nil
+        image?.accessibilityDescription = button.toolTip
         button.image = image
-        button.contentTintColor = tint
+        if case .failed = phase {
+            button.contentTintColor = .systemOrange
+        } else {
+            button.contentTintColor = nil
+        }
     }
 
-    /// The icon with a small dot in its top right corner: an update is available.
-    private static func withDot(_ image: NSImage) -> NSImage {
-        let size = image.size
-        return NSImage(size: size, flipped: false) { rect in
-            image.draw(in: rect)
-            let dot: CGFloat = 5
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: NSRect(x: size.width - dot, y: size.height - dot, width: dot, height: dot)).fill()
+    /// The five bars from AppIcon.svg, without the tile, aligned to menu-bar pixels.
+    private static func waveform(recording: Bool, update: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            (recording ? NSColor.systemRed : NSColor.black).setFill()
+            for (index, height) in [6, 12, 16, 12, 6].enumerated() {
+                let bar = NSRect(x: CGFloat(index * 4), y: rect.midY - CGFloat(height) / 2,
+                                 width: 2, height: CGFloat(height))
+                NSBezierPath(roundedRect: bar, xRadius: 1, yRadius: 1).fill()
+            }
+            if update {
+                NSBezierPath(ovalIn: NSRect(x: 14, y: 14, width: 4, height: 4)).fill()
+            }
             return true
         }
+        image.isTemplate = !recording
+        return image
     }
 
     @objc private func click() {
