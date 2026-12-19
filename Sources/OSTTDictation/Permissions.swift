@@ -11,7 +11,10 @@ enum Permission: CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .microphone: return "Microphone"
-        case .accessibility: return "Accessibility"
+        case .accessibility:
+            if #available(macOS 27.3, *) { return "System & App Protection Override" }
+            if #available(macOS 27, *) { return "Device Control and Data Access" }
+            return "Accessibility"
         case .screenRecording: return "Screen Recording"
         }
     }
@@ -27,59 +30,90 @@ enum Permission: CaseIterable, Identifiable {
     var required: Bool { self != .screenRecording }
 
     @MainActor var actionTitle: String {
+        shouldPrompt ? "Allow…" : "Open Settings…"
+    }
+
+    @MainActor private var shouldPrompt: Bool {
         switch self {
         case .microphone:
-            return AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined ? "Allow…" : "Open Settings…"
-        case .accessibility, .screenRecording:
-            return Self.prompted.contains(self) ? "Open Settings…" : "Allow…"
+            return AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
+        case .accessibility:
+            // From 27.3, users add the app in Settings. The AX prompt can silently do nothing.
+            if #available(macOS 27.3, *) { return false }
+            return !Self.prompted.contains(self)
+        case .screenRecording:
+            return !Self.prompted.contains(self)
         }
     }
 
-    var guidance: String {
+    func guidance(for access: Access) -> String {
+        if access == .granted { return purpose }
         switch self {
         case .microphone:
             return AVCaptureDevice.authorizationStatus(for: .audio) == .denied
                 ? "Microphone access is off. Open Settings and turn on OSTT Dictation."
                 : purpose
         case .accessibility:
+            if #available(macOS 27.3, *) {
+                if access == .limited {
+                    return "Only selected apps are allowed. Hold-to-talk and automatic pasting use system-wide keyboard events. Use the Start/stop shortcut and paste with ⌘V instead."
+                }
+                return "For hold-to-talk and pasting, use + to add OSTT Dictation from Applications. Still unchecked after restarting? Remove its old entry with − and add it again."
+            }
             return "To use the dictation key and paste text. In Privacy & Security, turn on OSTT Dictation; macOS may ask for your Mac password or Touch ID."
         case .screenRecording: return purpose
         }
     }
 
-    var granted: Bool {
+    enum Access { case missing, limited, granted }
+
+    // The release SDK predates these public AX constants. Resolve them on
+    // the running Mac so older versions don't need to link against them.
+    private static let allAppsOptions: CFDictionary? = {
+        guard #available(macOS 27.3, *),
+              let services = CFBundleGetBundleWithIdentifier("com.apple.ApplicationServices" as CFString),
+              let key = CFBundleGetDataPointerForName(services, "kAXTrustedCheckOptionTargetBundleIdentifier" as CFString),
+              let target = CFBundleGetDataPointerForName(services, "kAXTrustedCheckTargetAllApplications" as CFString)
+        else { return nil }
+        return [key.load(as: CFString.self) as String: target.load(as: CFString.self)] as CFDictionary
+    }()
+
+    var granted: Bool { access == .granted }
+
+    var access: Access {
         switch self {
-        case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        case .accessibility: return AXIsProcessTrusted()
-        case .screenRecording: return CGPreflightScreenCaptureAccess()
+        case .microphone:
+            return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? .granted : .missing
+        case .accessibility:
+            if let allApps = Self.allAppsOptions {
+                // A generic check can succeed for just one app. Our keyboard events are global.
+                if AXIsProcessTrustedWithOptions(allApps) { return .granted }
+                return AXIsProcessTrusted() ? .limited : .missing
+            }
+            return AXIsProcessTrusted() ? .granted : .missing
+        case .screenRecording:
+            return CGPreflightScreenCaptureAccess() ? .granted : .missing
         }
     }
 
     @MainActor private static var prompted: Set<Permission> = []
 
-    /// Asks macOS: the first time, its own prompt, which also lists the app in
-    /// System Settings and offers to open it; after that, the settings pane.
     @MainActor
     func request() {
+        guard shouldPrompt else {
+            openSettings()
+            return
+        }
+        Self.prompted.insert(self)
         switch self {
         case .microphone:
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .audio) { _ in }
-                return
-            }
+            AVCaptureDevice.requestAccess(for: .audio) { _ in }
         case .accessibility:
-            if Self.prompted.insert(self).inserted {
-                let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                _ = AXIsProcessTrustedWithOptions(options)
-                return
-            }
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
         case .screenRecording:
-            if Self.prompted.insert(self).inserted {
-                _ = CGRequestScreenCaptureAccess()
-                return
-            }
+            _ = CGRequestScreenCaptureAccess()
         }
-        openSettings()
     }
 
     @MainActor

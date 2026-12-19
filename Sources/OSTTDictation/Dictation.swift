@@ -562,7 +562,7 @@ final class Dictation: ObservableObject {
             copyWithNotification(
                 fallbackText,
                 title: "Transcription copied",
-                detail: "OSTT Dictation needs Accessibility to paste. The text is on the clipboard.",
+                detail: "To paste automatically, check \(Permission.accessibility.title) in Privacy & Security. Paste with ⌘V for now.",
                 processNote: processNote
             )
             return

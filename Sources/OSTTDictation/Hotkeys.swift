@@ -32,7 +32,7 @@ final class Hotkeys {
         // A monitor added before Accessibility was granted gets no events.
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
             MainActor.assumeIsolated {
-                if AXIsProcessTrusted() != self.trusted { self.installMonitors() }
+                if Permission.accessibility.granted != self.trusted { self.installMonitors() }
             }
         }
     }
@@ -50,7 +50,7 @@ final class Hotkeys {
     private func installMonitors() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        trusted = AXIsProcessTrusted()
+        trusted = Permission.accessibility.granted
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { event in
             MainActor.assumeIsolated { self.handle(event) }

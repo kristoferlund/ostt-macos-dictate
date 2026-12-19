@@ -21,7 +21,7 @@ enum Screenshot {
             return nil
         }
         let pid = app.processIdentifier
-        if AXIsProcessTrusted() {
+        if Permission.accessibility.access != .missing {
             guard focusedApplicationPID() == pid else { return nil }
         }
         guard let windowID = frontWindowID(of: pid) else { return nil }
