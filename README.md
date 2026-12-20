@@ -43,7 +43,7 @@ window walks you through the rest. All versions are on the
 
 - macOS 15 or later, on Apple Silicon or Intel
 - OSTT 0.0.32 or later, and 0.0.38 or later for streaming dictation; the setup installs or updates OSTT if needed. The app uses your OSTT's models, credentials and configuration
-- For context-aware dictation, an agent CLI you are signed in to that reads the prompt from stdin, so other users on the Mac cannot see your words: Claude Code, Codex, OpenCode, Gemini CLI and others, but not GitHub Copilot. `ostt agent list` shows them
+- For context-aware dictation, an agent CLI you are signed in to that reads the prompt from stdin, such as Claude Code, Codex, OpenCode or Gemini CLI. `ostt agent list` shows which agents OSTT detects.
 
 ## Install
 
