@@ -37,7 +37,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
         guard let button = item.button else { return }
         let image: NSImage?
         switch phase {
-        case .idle:
+        case .idle, .copied:
             button.toolTip = update.map { "OSTT Dictation · version \($0.version) is available" } ?? "OSTT Dictation"
             image = Self.waveform(recording: false, update: update != nil)
         case .recording:
@@ -139,7 +139,7 @@ final class CardModel: ObservableObject {
     }
 
     var ready: Bool {
-        OsttClient.shared.executable != nil && selectedModel != nil
+        OsttClient.shared.executable != nil && selectedModel != nil && settings.hasTrigger
             && Permission.allCases.filter(\.required).allSatisfy(\.granted)
     }
 
@@ -267,12 +267,16 @@ struct CardView: View {
     private var status: String {
         switch model.dictation.phase {
         case .idle:
-            let key = model.settings.holdKey
-            let shortcut = model.settings.toggleShortcut.map(KeyNames.describe)
+            let key = model.settings.activeHoldKey
+            let shortcut = model.settings.shortcutRegistered ? model.settings.toggleShortcut.map(KeyNames.describe) : nil
             if key != .off, let shortcut { return "Hold \(key.title) to talk, or press \(shortcut)." }
             if key != .off { return "Hold \(key.title) to talk." }
-            if let shortcut { return "Press \(shortcut) to start and stop." }
-            return "Choose a key below to dictate with."
+            if let shortcut {
+                return model.settings.canPaste ? "Press \(shortcut) to start and stop."
+                    : "\(shortcut) to start and stop. ⌘V to paste."
+            }
+            return "Choose a start/stop shortcut in Setup."
+        case .copied: return "Copied. Press ⌘V to paste."
         case .recording: return "Recording"
         case .transcribing: return "Transcribing"
         case .failed(let message): return message
@@ -314,7 +318,7 @@ struct CardView: View {
         HStack {
             Spacer()
             footerButton("questionmark.circle", "Help: open the OSTT docs in your browser") {
-                NSWorkspace.shared.open(URL(string: "https://ostt.ai/guide/getting-started")!)
+                NSWorkspace.shared.open(URL(string: "https://ostt.ai/guide/plugins/macos")!)
             }
             footerButton("gearshape", "Setup and settings") { model.showSetup() }
             footerButton("power", "Quit OSTT Dictation") { NSApp.terminate(nil) }
@@ -409,10 +413,9 @@ private struct AppRowView: View {
     }
 }
 
-/// The hold-to-talk key and the start/stop shortcut.
+/// Optional modifier gestures require system-wide keyboard monitoring.
 struct KeysSection: View {
     @ObservedObject var settings: Settings
-    let hotkeys: Hotkeys
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
@@ -431,13 +434,6 @@ struct KeysSection: View {
                         .help("A quick tap starts dictation and the next tap stops it. Holding still records until you release. The key keeps working for shortcuts and characters.")
                 }
             }
-            GridRow {
-                Text("Start/stop")
-                ShortcutRecorder(shortcut: Binding(get: { settings.toggleShortcut }, set: {
-                    settings.toggleShortcut = $0
-                    hotkeys.registerShortcut()
-                }), width: Self.controlWidth)
-            }
             if settings.holdKey == .fn {
                 Text("Set Keyboard > Press 🌐 key to \"Do Nothing\" in System Settings, or Fn also opens the emoji picker.")
                     .font(.subheadline)
@@ -455,6 +451,7 @@ struct KeysSection: View {
 struct ShortcutRecorder: View {
     @Binding var shortcut: Shortcut?
     let width: CGFloat
+    let canClear: Bool
     @State private var recording = false
     @State private var monitor: Any?
 
@@ -467,7 +464,7 @@ struct ShortcutRecorder: View {
                     .frame(maxWidth: .infinity)
             }
             .frame(width: width)
-            if shortcut != nil && !recording {
+            if canClear && shortcut != nil && !recording {
                 Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
@@ -486,7 +483,7 @@ struct ShortcutRecorder: View {
             case kVK_Escape where flags.isEmpty:
                 stop()
             case kVK_Delete where flags.isEmpty, kVK_ForwardDelete where flags.isEmpty:
-                shortcut = nil
+                if canClear { shortcut = nil }
                 stop()
             default:
                 var modifiers: UInt32 = 0

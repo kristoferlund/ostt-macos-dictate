@@ -24,7 +24,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    var ready: Bool { model.ready }
+    var ready: Bool { model.ready && settings.hasTrigger }
 
     func refresh() async { await model.refreshOstt() }
     func cancelDownload() { model.cancelDownload() }
@@ -263,7 +263,7 @@ final class SetupModel: ObservableObject {
             await readActions()
             editing = false
             saveResult = adding
-                ? "Added. Choose the apps that use them from the microphone in the menu bar."
+                ? "Added. Choose the apps that use them from the OSTT waveform in the menu bar."
                 : nil
         } catch {
             saveResult = error.localizedDescription
@@ -354,8 +354,9 @@ struct SetupView: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Set up OSTT Dictation").font(.title2.weight(.semibold))
-                    Text("Hold a key, speak, and the text is pasted into the app you are using.")
+                    Text(instructions)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -377,21 +378,21 @@ struct SetupView: View {
                         }
                     }
 
-                    section("Dictation keys") {
-                        KeysSection(settings: settings, hotkeys: hotkeys)
-                            .padding(.vertical, 12)
+                    section("Dictation shortcut") {
+                        Row(done: nil, title: "Start/stop", detail: shortcutDetail) {
+                            ShortcutRecorder(shortcut: Binding(get: { settings.toggleShortcut }, set: {
+                                settings.toggleShortcut = $0
+                                hotkeys.registerShortcut()
+                            }), width: KeysSection.controlWidth, canClear: settings.activeHoldKey != .off)
+                        }
                     }
+
+                    automaticSection
 
                     section("Recording") {
                         SettingToggle(title: "Pause music and videos",
                                       detail: "Pauses what is playing, such as Music, Spotify or a video in the browser, while you record, and plays it again when you stop.",
                                       isOn: $settings.pauseMedia)
-                    }
-
-                    section("Typing") {
-                        SettingToggle(title: "Live typing",
-                                      detail: "Off by default. Types words into the focused window as you speak with streaming models (plain dictation). Pauses if you switch windows and catches up when you return.",
-                                      isOn: $settings.liveTyping)
                     }
 
                     section("Context-aware dictation") {
@@ -431,11 +432,59 @@ struct SetupView: View {
                     close()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!model.ready)
+                .disabled(!model.ready || !settings.hasTrigger)
             }
         }
         .padding(20)
         .frame(width: 540, height: 680)
+        .onChange(of: settings.automaticPaste) { hotkeys.refreshMonitors() }
+        .onChange(of: settings.holdKey) { hotkeys.refreshMonitors() }
+        .onChange(of: model.permissions[.accessibility]) { hotkeys.refreshMonitors() }
+    }
+
+    private var instructions: String {
+        if settings.shortcutRegistered, let shortcut = settings.toggleShortcut {
+            let key = KeyNames.describe(shortcut)
+            return settings.canPaste ? "Press \(key) to start. Press again to stop and paste."
+                : "Press \(key) to start and again to stop. When you see “Copied”, paste with ⌘V."
+        }
+        if settings.activeHoldKey != .off { return "Hold \(settings.holdKey.title) to speak. Release to paste." }
+        return "Choose an available shortcut to start and stop dictation."
+    }
+
+    private var shortcutDetail: String {
+        if !settings.shortcutRegistered, settings.toggleShortcut != nil {
+            return "Shortcut unavailable. Click it and press a different combination."
+        }
+        return settings.canPaste ? "Click to change the shortcut."
+            : "Dictation replaces the clipboard. Only microphone access is needed."
+    }
+
+    private var automaticSection: some View {
+        let permission = Permission.accessibility
+        let access = model.permissions[permission] ?? .missing
+        return section("Optional controls") {
+            SettingToggle(title: "Automatic paste",
+                          detail: "Paste into the original window and unlock hold-to-talk and live typing. Requires full access under \(permission.title).",
+                          isOn: $settings.automaticPaste)
+            Link("What access does OSTT need?", destination: URL(string: "https://ostt.ai/guide/plugins/macos#permissions")!)
+                .font(.callout)
+                .padding(.bottom, 10)
+            if settings.automaticPaste {
+                Divider()
+                if access == .granted {
+                    KeysSection(settings: settings).padding(.vertical, 12)
+                    Divider()
+                    SettingToggle(title: "Live typing",
+                                  detail: "Type words as you speak with a streaming model. Pauses when you switch windows. Plain dictation only.",
+                                  isOn: $settings.liveTyping)
+                } else {
+                    Row(done: nil, title: permission.title, detail: permission.guidance(for: access)) {
+                        Button(permission.actionTitle) { permission.request() }
+                    }
+                }
+            }
+        }
     }
 
     /// A titled card of rows.

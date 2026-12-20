@@ -2,9 +2,9 @@
 
 ![OSTT Dictation: the card choosing an action per app (plain transcription, Text cleanup or Ghostwriter), with the screenshot switch, above the recording pill. Shown here in the Omarchy plugin; the macOS app has the same card in its menu bar.](preview.png)
 
-Make [OSTT](https://ostt.ai) the dictation tool on your Mac. Hold Right Option
-and speak; OSTT transcribes on your own machine, or with a cloud model if you
-prefer, and pastes the text into the app you are typing in. No terminal opens.
+Press **⌥Space**, speak, and press **⌥Space** again. When you see **Copied**,
+paste with **⌘V** in any app. This needs only microphone access. [OSTT](https://ostt.ai)
+transcribes on your Mac or with a cloud model you choose.
 
 In the apps you choose, dictation also takes instructions. Say "reply saying I
 can't make it" in Slack, and **Ghostwriter**, running on the AI agent you
@@ -28,9 +28,9 @@ window walks you through the rest. All versions are on the
 
 ## Features
 
-- A hold-to-talk key and a start/stop shortcut that work in any app
+- A global start/stop shortcut, with optional automatic paste and hold-to-talk
 - Local transcription with Parakeet, Whisper, Moonshine, or Voxtral, on the GPU through Metal, or any cloud model OSTT supports
-- Live streaming dictation when a streaming local model is selected: types committed words into the focused window as you speak, or streams silently in the background to paste with near-zero wait when you stop
+- Streaming models transcribe in the background as you speak, with optional live typing into the focused window
 - A recording pill with a live level meter, and cancel and finish buttons
 - Pauses music and videos while you record, and plays them again when you stop
 - A menu bar icon that shows when OSTT is recording or transcribing
@@ -50,7 +50,7 @@ window walks you through the rest. All versions are on the
 [Download the DMG](https://github.com/kristoferlund/ostt-macos-dictate/releases/latest/download/OSTT-Dictation.dmg) from the latest release,
 drag **OSTT Dictation** into Applications, and open it.
 
-The setup window opens. It starts with **Get started**, the four things
+The setup window opens. It starts with **Get started**, the three things
 dictation needs, each with a check mark once it is in place:
 
 | Item | Why |
@@ -58,7 +58,17 @@ dictation needs, each with a check mark once it is in place:
 | OSTT command-line app | Does the recording, transcription and processing. Setup looks for `~/.local/bin/ostt`, then your login shell's PATH and common Homebrew locations. **Install OSTT…** or **Update OSTT…** runs the official installer in Terminal; nothing is installed without you. |
 | Transcription model | **Choose Model…** offers Parakeet Ultra, Whisper Small and Whisper Base, then downloads and selects your choice. **Other Model…** opens the full `ostt model` picker in Terminal. If a model is already selected, Setup shows it with a **Select Model…** button. |
 | Microphone | To hear you. |
-| System & App Protection Override (formerly Accessibility) | To notice the hold-to-talk key and paste into the focused app. |
+
+Click **Done** to start. If **⌥Space** is taken, click **Start/stop** and press another combination.
+Each dictation replaces the clipboard. No app control or screen access is required.
+
+### Optional controls
+
+To insert text directly, turn on **Automatic paste** in Setup. This also lets you
+choose a hold key and enable live typing. These features require broad control of
+your Mac. [Read about the permissions](https://ostt.ai/guide/plugins/macos#permissions).
+Turn the switch off to return to copying, even if permission is still granted.
+Upgrades with full access keep automatic paste and existing key settings.
 
 On **macOS 27.3 or later**, **Open Settings…** takes you directly to **Privacy & Security > System & App Protection Override**. Click **+** and select **OSTT Dictation** in Applications if it isn't listed. Hold-to-talk and automatic paste use system-wide keyboard events. With **Choose Apps** access only, use the **Start/stop** shortcut and paste the transcription with **⌘V**. See [Apple's guide to app access](https://support.apple.com/en-us/149699).
 
@@ -68,9 +78,9 @@ On macOS 27.0–27.2, look for **Device Control and Data Access**. Earlier versi
 
 Below them are the settings:
 
-- **Dictation keys:** **Hold to talk** picks the key (Right Option, Right Command, Right Control, Fn (Globe), or off). **Tap to start and stop**, off by default, also lets a quick tap start dictation and the next tap stop it. **Start/stop** records a shortcut: click it, then press the keys. Esc stops recording one, Delete clears it.
+- **Dictation shortcut:** Click **Start/stop** to record a shortcut. Esc cancels. With a hold key active, Delete clears the shortcut.
+- **Optional controls:** With automatic paste and full access, **Hold to talk** picks the key (Right Option, Right Command, Right Control, Fn (Globe), or off). **Tap to start and stop** and **Live typing** are off by default.
 - **Recording:** **Pause music and videos**, on by default.
-- **Typing:** **Live typing**, off by default.
 - **Context-aware dictation:** the Ghostwriter and Text cleanup actions and the agent they run on, and Screen Recording for sending a screenshot of the window.
 - **General:** **Start at login** starts the app when you sign in to your Mac.
 
@@ -82,8 +92,9 @@ from the gear in the menu bar card.
 
 | Key | Action |
 | --- | --- |
-| Right Option (hold) | Record while held, paste on release |
-| The start/stop shortcut | Start, or stop and paste |
+| ⌥Space | Start, or stop and copy (paste instead if enabled) |
+| ⌘V | Paste the copied text |
+| Optional hold key | Record while held, paste on release |
 | Esc while dictating | Cancel without pasting |
 
 OSTT records from the default input device; pick it in System Settings > Sound.
@@ -99,9 +110,9 @@ working and dictation carries on.
 
 While you dictate, a pill at the bottom of the screen shows a live level meter
 between two buttons: ✕ cancels the recording, and ✓ stops it and transcribes.
-It never takes keyboard focus, so the text lands in the app you were typing in.
+It never takes keyboard focus and shows **Copied · ⌘V to paste** when the text is ready.
 
-Right Option also types characters such as `@` and `é`, and still does: the app
+If you choose Right Option for hold-to-talk, it still types characters such as `@` and `é`: the app
 watches the key and never takes it from other apps. Typing with it held, or a
 tap shorter than 0.3 seconds, cancels instead of pasting.
 
@@ -130,7 +141,7 @@ dictation starts at once, and stops the daemon it started when you quit. A
 
 A failed transcription keeps the recording in
 `~/Library/Application Support/OSTT Dictation/Recordings` for a week. If only
-the processing action fails, OSTT pastes your words as heard and the
+the processing action fails, OSTT copies or pastes your words as heard and the
 notification says why.
 
 ## Context-Aware Dictation

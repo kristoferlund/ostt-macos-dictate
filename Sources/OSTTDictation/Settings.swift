@@ -27,6 +27,15 @@ final class Settings: ObservableObject {
         didSet { save(toggleShortcut, "toggleShortcut") }
     }
 
+    @Published var shortcutRegistered = false
+    @Published var automaticPaste: Bool {
+        didSet { defaults.set(automaticPaste, forKey: "automaticPaste") }
+    }
+
+    var canPaste: Bool { automaticPaste && Permission.accessibility.granted }
+    var activeHoldKey: HoldKey { canPaste ? holdKey : .off }
+    var hasTrigger: Bool { shortcutRegistered || activeHoldKey != .off }
+
     /// Whether streaming models type committed words live into the focused
     /// window as you speak (paused on window switch, catches up on return).
     @Published var liveTyping: Bool {
@@ -47,13 +56,24 @@ final class Settings: ObservableObject {
 
     init() {
         apps = Self.load([String: AppSetting].self, "apps", defaults) ?? [:]
-        holdKey = defaults.string(forKey: "holdKey").flatMap(HoldKey.init(rawValue:)) ?? .rightOption
-        toggleShortcut = Self.load(Shortcut.self, "toggleShortcut", defaults)
+        let controls = DictationControls(
+            setupSeen: defaults.bool(forKey: "setupSeen"), fullAccess: Permission.accessibility.granted,
+            automaticPaste: defaults.object(forKey: "automaticPaste") as? Bool,
+            shortcut: Self.load(Shortcut.self, "toggleShortcut", defaults),
+            holdKey: defaults.string(forKey: "holdKey").flatMap(HoldKey.init(rawValue:))
+        )
+        holdKey = controls.holdKey
+        toggleShortcut = controls.shortcut
+        automaticPaste = controls.automaticPaste
         tapToggles = defaults.bool(forKey: "tapToggles")
         // Off unless turned on: typing goes to whichever window has focus.
         // A choice made before this default changed is kept.
         liveTyping = defaults.object(forKey: "liveTyping") as? Bool ?? false
         pauseMedia = defaults.object(forKey: "pauseMedia") as? Bool ?? true
+        // Initial assignments don't run didSet. Save the one-time migration.
+        defaults.set(automaticPaste, forKey: "automaticPaste")
+        defaults.set(holdKey.rawValue, forKey: "holdKey")
+        save(toggleShortcut, "toggleShortcut")
     }
 
     var openAtLogin: Bool {
