@@ -27,7 +27,7 @@ enum Permission: CaseIterable, Identifiable {
         }
     }
 
-    var required: Bool { self != .screenRecording }
+    var required: Bool { self == .microphone }
 
     @MainActor var actionTitle: String {
         shouldPrompt ? "Allow…" : "Open Settings…"
@@ -56,9 +56,9 @@ enum Permission: CaseIterable, Identifiable {
         case .accessibility:
             if #available(macOS 27.3, *) {
                 if access == .limited {
-                    return "Only selected apps are allowed. Hold-to-talk and automatic pasting use system-wide keyboard events. Use the Start/stop shortcut and paste with ⌘V instead."
+                    return "Only selected apps are allowed. OSTT will copy until you grant full control of your Mac and all apps."
                 }
-                return "For hold-to-talk and pasting, use + to add OSTT Dictation from Applications. Still unchecked after restarting? Remove its old entry with − and add it again."
+                return "Automatic paste requires full control of your Mac and all apps. Use + to add OSTT Dictation from Applications. Until then, paste with ⌘V."
             }
             return "To use the dictation key and paste text. In Privacy & Security, turn on OSTT Dictation; macOS may ask for your Mac password or Touch ID."
         case .screenRecording: return purpose
@@ -85,9 +85,9 @@ enum Permission: CaseIterable, Identifiable {
         case .microphone:
             return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? .granted : .missing
         case .accessibility:
-            if let allApps = Self.allAppsOptions {
+            if #available(macOS 27.3, *) {
                 // A generic check can succeed for just one app. Our keyboard events are global.
-                if AXIsProcessTrustedWithOptions(allApps) { return .granted }
+                if let allApps = Self.allAppsOptions, AXIsProcessTrustedWithOptions(allApps) { return .granted }
                 return AXIsProcessTrusted() ? .limited : .missing
             }
             return AXIsProcessTrusted() ? .granted : .missing

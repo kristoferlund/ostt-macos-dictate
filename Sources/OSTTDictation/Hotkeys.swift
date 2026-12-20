@@ -19,7 +19,7 @@ final class Hotkeys {
     /// deliberate hold reports why: the key is also used for typing.
     private var heldWhileUnready = false
     private var monitors: [Any] = []
-    private var trusted = false
+    private var monitoredKey = HoldKey.off
 
     init(dictation: Dictation, settings: Settings) {
         self.dictation = dictation
@@ -27,13 +27,14 @@ final class Hotkeys {
     }
 
     func install() {
-        installMonitors()
+        CarbonHotkeys.shared.onToggleRegistration = { [weak self] registered in
+            self?.settings.shortcutRegistered = registered
+        }
+        refreshMonitors()
         registerShortcut()
-        // A monitor added before Accessibility was granted gets no events.
+        // Grants can change in System Settings while the app is running.
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                if Permission.accessibility.granted != self.trusted { self.installMonitors() }
-            }
+            MainActor.assumeIsolated { self.refreshMonitors() }
         }
     }
 
@@ -47,10 +48,23 @@ final class Hotkeys {
         CarbonHotkeys.shared.set(.escape, enabled ? escape : nil) { [weak self] in self?.dictation.cancel() }
     }
 
-    private func installMonitors() {
+    func refreshMonitors() {
+        let key = settings.activeHoldKey
+        guard key != monitoredKey else { return }
+        monitoredKey = key
+        holdTimer?.invalidate()
+        holdTimer = nil
+        gesture = HoldGesture()
+        heldWhileUnready = false
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        trusted = Permission.accessibility.granted
+        guard key != .off else {
+            if settings.toggleShortcut == nil {
+                settings.toggleShortcut = .optionSpace
+                registerShortcut()
+            }
+            return
+        }
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { event in
             MainActor.assumeIsolated { self.handle(event) }
@@ -67,7 +81,7 @@ final class Hotkeys {
     }
 
     private func handle(_ event: NSEvent) {
-        let key = settings.holdKey
+        let key = monitoredKey
         let command: HoldGesture.Command?
         switch event.type {
         case .flagsChanged where event.keyCode == key.keyCode:
@@ -132,6 +146,7 @@ final class CarbonHotkeys {
     enum Slot: UInt32 { case toggle = 1, escape = 2 }
 
     static let shared = CarbonHotkeys()
+    var onToggleRegistration: ((Bool) -> Void)?
 
     private var refs: [Slot: EventHotKeyRef] = [:]
     private var actions: [Slot: () -> Void] = [:]
@@ -167,7 +182,9 @@ final class CarbonHotkeys {
 
     private func apply(_ slot: Slot) {
         if let ref = refs.removeValue(forKey: slot) { UnregisterEventHotKey(ref) }
-        guard !suspended, let shortcut = shortcuts[slot] else { return }
+        guard !suspended else { return }
+        defer { if slot == .toggle { onToggleRegistration?(refs[slot] != nil) } }
+        guard let shortcut = shortcuts[slot] else { return }
         var ref: EventHotKeyRef?
         let id = EventHotKeyID(signature: OSType(0x4F53_5454), id: slot.rawValue) // 'OSTT'
         if RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr,

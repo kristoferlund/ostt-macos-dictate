@@ -31,6 +31,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>OSTT Dictation records your voice while you hold the dictation key, and OSTT transcribes it.</string>
+	<string>OSTT Dictation records your voice when you start dictating so OSTT can transcribe it.</string>
 </dict>
 </plist>

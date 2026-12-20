@@ -7,7 +7,7 @@ import DictateCore
 @MainActor
 final class Dictation: ObservableObject {
     enum Phase: Equatable {
-        case idle, recording, transcribing
+        case idle, recording, transcribing, copied
         case failed(String)
     }
 
@@ -33,6 +33,9 @@ final class Dictation: ObservableObject {
     private var plan: Task<Plan?, Never>?
     /// The specific app + window focused when dictation began (fail-closed guard).
     private var activeTarget: FocusTarget?
+    // Enabling automation during a recording must not redirect clipboard text.
+    private var startedWithPaste = false
+    private var canPaste: Bool { startedWithPaste && settings.canPaste }
     /// Changes with every dictation, so work for a cancelled one is dropped.
     private var attempt = RecordingAttempt(recording: UUID())
     private var session: UUID { attempt.recording }
@@ -78,7 +81,7 @@ final class Dictation: ObservableObject {
         case .transcribing:
             Notifier.send("Dictation is busy", "Still transcribing the previous dictation.")
             return
-        case .idle, .failed: break
+        case .idle, .copied, .failed: break
         }
         guard Permission.microphone.granted else {
             fail("OSTT Dictation is not allowed to use the microphone.")
@@ -93,10 +96,12 @@ final class Dictation: ObservableObject {
         }
         // Capture the focused window BEFORE anything of this app shows, and
         // leave ourselves out of per-app context actions and screenshots.
-        let focusTarget = Screenshot.captureFocusTarget()
         let contextApp = NSWorkspace.shared.frontmostApplication.flatMap {
             $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0
         }
+        startedWithPaste = settings.canPaste
+        let wantsScreenshot = contextApp?.bundleIdentifier.flatMap { settings.apps[$0]?.screenshot } == true
+        let focusTarget = startedWithPaste || wantsScreenshot ? Screenshot.captureFocusTarget() : nil
 
         let recording = SavedRecording()
         let recorder = Recorder()
@@ -175,7 +180,7 @@ final class Dictation: ObservableObject {
         case .transcribing:
             worker?.terminate()
             worker = nil
-        case .idle, .failed:
+        case .idle, .copied, .failed:
             return
         }
         let cancelled = SavedRecording(id: session)
@@ -309,7 +314,7 @@ final class Dictation: ObservableObject {
         if let action = plan.action { arguments.append("--process=\(action)") }
         if let attachment = plan.attachment { arguments.append("--attach=\(attachment.path)") }
 
-        let canLive = settings.liveTyping && Permission.accessibility.granted
+        let canLive = settings.liveTyping && canPaste
         activeLiveTyper = StreamLiveTyper(liveTyping: canLive, hasAction: plan.action != nil)
 
         let process: StreamingSubprocess
@@ -348,7 +353,7 @@ final class Dictation: ObservableObject {
         typer.handle(
             event,
             focusMatches: {
-                guard Permission.accessibility.granted, !Paster.secureInputActive() else { return false }
+                guard canPaste, settings.liveTyping, !Paster.secureInputActive() else { return false }
                 return FocusGuard.verify(target: target, current: Screenshot.captureFocusTarget()) == .matched
             },
             typeDelta: { delta in
@@ -417,6 +422,10 @@ final class Dictation: ObservableObject {
     }
 
     private func deliverStreamResult(typer: StreamLiveTyper, target: FocusTarget?, processNote: String?) {
+        guard canPaste else {
+            deliverText(typer.finalText, target: target, processNote: processNote)
+            return
+        }
         var focusState = FocusGuard.verify(target: target, current: Screenshot.captureFocusTarget())
         // Never type into a password field; deliverText then copies instead.
         if focusState == .matched && Paster.secureInputActive() { focusState = .unverified }
@@ -433,7 +442,7 @@ final class Dictation: ObservableObject {
 
         case .typeSuffix(let suffix):
             set(.idle)
-            if Permission.accessibility.granted && Paster.typeText(suffix) {
+            if canPaste && settings.liveTyping && Paster.typeText(suffix) {
                 if let processNote, !processNote.isEmpty {
                     Notifier.send("Processing failed, typed as heard", processNote)
                 }
@@ -554,20 +563,27 @@ final class Dictation: ObservableObject {
         processNote: String?,
         clipboardFallbackText: String? = nil
     ) {
-        set(.idle)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { set(.idle); return }
         let fallbackText = clipboardFallbackText ?? text
 
-        guard Permission.accessibility.granted else {
-            copyWithNotification(
-                fallbackText,
-                title: "Transcription copied",
-                detail: "To paste automatically, check \(Permission.accessibility.title) in Privacy & Security. Paste with ⌘V for now.",
-                processNote: processNote
-            )
+        guard canPaste else {
+            if processNote != nil {
+                set(.idle)
+                copyWithNotification(fallbackText, title: "Transcription copied", detail: "Paste with ⌘V.", processNote: processNote)
+            } else if Paster.copy(fallbackText) {
+                set(.copied)
+                let current = attempt
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    if self?.attempt == current, self?.phase == .copied { self?.set(.idle) }
+                }
+            } else {
+                fail("Could not copy the transcription to the clipboard.")
+            }
             return
         }
 
+        set(.idle)
         if Paster.secureInputActive() {
             copyWithNotification(
                 fallbackText,
@@ -641,7 +657,7 @@ final class Dictation: ObservableObject {
 
     private func set(_ phase: Phase) {
         self.phase = phase
-        if phase != .recording && phase != .transcribing { pill.hide() }
+        if phase != .recording && phase != .transcribing && phase != .copied { pill.hide() }
         onPhaseChange?(phase)
     }
 

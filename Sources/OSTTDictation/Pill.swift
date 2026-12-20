@@ -58,14 +58,21 @@ private struct PillView: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            RoundButton(symbol: "xmark", help: "Cancel") { dictation.cancel() }
-            Meter(levels: dictation.levels, recording: recording)
-            if recording {
-                RoundButton(symbol: "checkmark", help: "Stop and paste") { dictation.stop() }
+            if dictation.phase == .copied {
+                Label("Copied · ⌘V to paste", systemImage: "checkmark")
+                    .font(.callout.weight(.medium))
+                    .frame(height: 24)
+                    .padding(.horizontal, 8)
             } else {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 24, height: 24)
+                RoundButton(symbol: "xmark", help: "Cancel") { dictation.cancel() }
+                Meter(levels: dictation.levels, recording: recording)
+                if recording {
+                    RoundButton(symbol: "checkmark", help: "Stop and transcribe") { dictation.stop() }
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 24, height: 24)
+                }
             }
         }
         .padding(5)
