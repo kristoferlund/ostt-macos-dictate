@@ -97,7 +97,9 @@ public enum ActionTemplate {
                 ["role": "user", "source": "transcription"],
             ],
         ]
-        guard NSDictionary(dictionary: action).isEqual(to: expected) else { return nil }
+        // Compared as JSON, which tells any difference, also an added key.
+        let json = { (object: [String: Any]) in try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys) }
+        guard let found = json(action), found == json(expected) else { return nil }
         return Written(tool: tool, model: model, binary: binary)
     }
 
