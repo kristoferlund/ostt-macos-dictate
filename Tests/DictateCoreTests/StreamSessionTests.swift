@@ -21,6 +21,20 @@ import Testing
         #expect(typer.finalize(focusState: .matched) == .typeSuffix(text: "."))
     }
 
+    /// Anything else has to stop the recording at once, or you keep talking to
+    /// a dictation that has failed.
+    @Test func onlyARefusedStreamWithNothingTypedIsTranscribedInstead() {
+        let refused = #"{"error":{"kind":"streaming_not_supported","message":"No streaming.","causes":[]}}"#
+        let failed = #"{"error":{"kind":"transcription_failed","message":"The model failed.","causes":[]}}"#
+        var typer = StreamLiveTyper(liveTyping: true, hasAction: false)
+        #expect(typer.canTranscribeInstead(status: 1, stderr: refused))
+        #expect(!typer.canTranscribeInstead(status: 1, stderr: failed))
+        #expect(!typer.canTranscribeInstead(status: 137, stderr: ""))
+        #expect(!typer.canTranscribeInstead(status: 0, stderr: ""))
+        typer.handle(.partial(committed: "Hello", tentative: ""), focusMatches: { true }) { _ in true }
+        #expect(!typer.canTranscribeInstead(status: 1, stderr: refused))
+    }
+
     @Test func trailingWhitespaceOnPartialDoesNotFreezePunctuation() {
         var typer = StreamLiveTyper(liveTyping: true, hasAction: false)
         var typedChunks: [String] = []

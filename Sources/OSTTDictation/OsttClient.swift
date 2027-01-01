@@ -34,13 +34,11 @@ final class OsttClient {
         if executable != previous { capabilities = nil }
     }
 
-    func run(_ arguments: [String], timeout: TimeInterval = 10, configHome: String? = nil) async -> CommandResult {
+    func run(_ arguments: [String], timeout: TimeInterval = 10, input: Data? = nil) async -> CommandResult {
         guard let executable else {
             return CommandResult(status: 127, stdout: "", stderr: "Error: OSTT is not installed.")
         }
-        var environment = environment
-        if let configHome { environment["XDG_CONFIG_HOME"] = configHome }
-        return await Subprocess.run(executable, arguments, environment: environment, timeout: timeout)
+        return await Subprocess.run(executable, arguments, environment: environment, timeout: timeout, input: input)
     }
 
     func launch(_ arguments: [String]) throws -> Subprocess {

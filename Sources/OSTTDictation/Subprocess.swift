@@ -23,19 +23,36 @@ final class Subprocess: @unchecked Sendable {
         self.stderrFD = stderrFD
     }
 
-    static func launch(_ path: String, _ arguments: [String], environment: [String: String]) throws -> Subprocess {
+    /// Starts a program with `input` on stdin, or with nothing there.
+    static func launch(_ path: String, _ arguments: [String], environment: [String: String],
+                       input: Data? = nil) throws -> Subprocess {
         var out: [Int32] = [0, 0]
         var err: [Int32] = [0, 0]
+        var inp: [Int32] = [-1, -1]
         guard pipe(&out) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         guard pipe(&err) == 0 else {
             close(out[0]); close(out[1])
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+        if input != nil {
+            guard pipe(&inp) == 0 else {
+                let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                close(out[0]); close(out[1])
+                close(err[0]); close(err[1])
+                throw error
+            }
+            // A program that exits without reading must not end this app.
+            _ = fcntl(inp[1], F_SETNOSIGPIPE, 1)
+        }
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        if input == nil {
+            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        } else {
+            posix_spawn_file_actions_adddup2(&actions, inp[0], 0)
+        }
         posix_spawn_file_actions_adddup2(&actions, out[1], 1)
         posix_spawn_file_actions_adddup2(&actions, err[1], 2)
 
@@ -57,10 +74,20 @@ final class Subprocess: @unchecked Sendable {
         let status = posix_spawn(&pid, path, &actions, &attributes, argv, envp)
         close(out[1])
         close(err[1])
+        if input != nil { close(inp[0]) }
         guard status == 0 else {
             close(out[0])
             close(err[0])
+            if input != nil { close(inp[1]) }
             throw POSIXError(POSIXErrorCode(rawValue: status) ?? .ENOEXEC)
+        }
+        if let input {
+            let handle = FileHandle(fileDescriptor: inp[1], closeOnDealloc: true)
+            Thread.detachNewThread {
+                // If it stopped reading, its exit status says why.
+                try? handle.write(contentsOf: input)
+                try? handle.close()
+            }
         }
         return Subprocess(pid: pid, stdoutFD: out[0], stderrFD: err[0])
     }
@@ -126,10 +153,10 @@ final class Subprocess: @unchecked Sendable {
 
     /// Runs a program to completion, killing it after `timeout` seconds.
     static func run(_ path: String, _ arguments: [String], environment: [String: String],
-                    timeout: TimeInterval) async -> CommandResult {
+                    timeout: TimeInterval, input: Data? = nil) async -> CommandResult {
         let process: Subprocess
         do {
-            process = try launch(path, arguments, environment: environment)
+            process = try launch(path, arguments, environment: environment, input: input)
         } catch {
             return CommandResult(status: 127, stdout: "", stderr: "Could not run \(path): \(error.localizedDescription)")
         }

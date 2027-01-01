@@ -61,6 +61,9 @@ public struct HoldGesture {
     /// Shorter than anyone can say something, longer than a modifier tap.
     public static let minimumHold: TimeInterval = 0.3
 
+    /// A dictation this long is an accidental tap.
+    public static func isTap(_ duration: TimeInterval) -> Bool { duration < minimumHold }
+
     private var pressedAt: TimeInterval?
     private var tapToggles = false
     /// Dictation was recording when the key went down.
@@ -108,7 +111,7 @@ public struct HoldGesture {
         guard let pressed = pressedAt else { return nil }
         pressedAt = nil
         if spoiled { return nil }
-        let tap = time - pressed < Self.minimumHold
+        let tap = Self.isTap(time - pressed)
         if tapToggles {
             if holding { return .stop }
             // A press whose timer had not fired yet is too long for a tap.
