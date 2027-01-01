@@ -359,10 +359,8 @@ final class StreamingSubprocess: @unchecked Sendable {
     /// (safe to call from `@MainActor` even when the stdin pipe buffer is full).
     func terminate() {
         stateLock.lock()
-        terminated = true
         let alive = !reaped
         let recording = !audioEnded
-        stateLock.unlock()
         // ostt takes the first signal as the end of the audio and still
         // transcribes, saves and processes it; a second one aborts. Two sent
         // together can arrive as one, and a recording cancelled halfway must
@@ -373,6 +371,9 @@ final class StreamingSubprocess: @unchecked Sendable {
             kill(-pid, SIGTERM)
             kill(-pid, SIGTERM)
         }
+        // Only now: a writer that sees it closes stdin, which ends the audio.
+        terminated = true
+        stateLock.unlock()
         DispatchQueue.global(qos: .utility).async {
             self.closeStdin()
         }
