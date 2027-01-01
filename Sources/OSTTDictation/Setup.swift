@@ -76,8 +76,10 @@ final class SetupModel: ObservableObject {
     @Published var modelsLoading = false
     @Published var modelsError: String?
     @Published var chosenModel: String = ""
-    /// The setup's actions in ostt.toml, as it wrote them, by id.
+    /// The setup's actions in OSTT, as it wrote them, by id.
     @Published var written: [String: ActionTemplate.Written] = [:]
+    /// OSTT is too old for the setup to add or change actions.
+    @Published var actionsOutdated = false
     @Published var editing = false
     @Published var saving = false
     @Published var saveResult: String?
@@ -206,10 +208,14 @@ final class SetupModel: ObservableObject {
 
     private func readActions() async {
         actions = (try? await OsttClient.shared.actions()) ?? []
-        let text = (try? String(contentsOf: ContextSetup.config, encoding: .utf8)) ?? ""
         var found: [String: ActionTemplate.Written] = [:]
-        for id in ActionTemplate.ids { found[id] = ActionTemplate.written(id, in: text) }
+        var outdated = false
+        // Asked about one that is missing as well, to know if OSTT is too old.
+        for id in ActionTemplate.ids {
+            do { found[id] = try await ContextSetup.written(id) } catch { outdated = true }
+        }
         if found != written { written = found }
+        if outdated != actionsOutdated { actionsOutdated = outdated }
     }
 
     private func set(_ state: OsttState) {
@@ -249,17 +255,22 @@ final class SetupModel: ObservableObject {
         }
     }
 
-    /// Writes the actions to ostt.toml for the chosen agent and model.
+    /// Adds the actions to OSTT, or changes them, for the chosen agent and model.
     func save() async {
         guard let agent = offeredAgents.first(where: { $0.id == agent }), let binary = agent.path else {
             saveResult = "Choose an installed agent."
             return
         }
-        let adding = !missingActions.isEmpty
         saving = true
         defer { saving = false }
+        // An action edited a moment ago is the user's now.
+        await readActions()
+        let adding = !missingActions.isEmpty
         do {
-            try await ContextSetup.write(managedActions, agent: agent.id, model: chosenModel, binary: binary)
+            for id in managedActions {
+                try await ContextSetup.write(id, agent: agent.id, model: chosenModel, binary: binary,
+                                             replace: written[id] != nil)
+            }
             await readActions()
             editing = false
             saveResult = adding
@@ -338,7 +349,12 @@ final class SetupModel: ObservableObject {
     }
 
     func revealConfiguration() {
-        NSWorkspace.shared.activateFileViewerSelecting([ContextSetup.config])
+        Task {
+            let result = await OsttClient.shared.run(["config", "path"], timeout: 5)
+            let path = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard result.status == 0, !path.isEmpty else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        }
     }
 }
 
@@ -587,7 +603,9 @@ struct SetupView: View {
                     Button("Change…") { Task { await model.edit() } }
                 }
             }
-            if !missing.isEmpty || model.editing {
+            if model.actionsOutdated {
+                EmptyView()
+            } else if !missing.isEmpty || model.editing {
                 agentForm
             } else if let result = model.saveResult {
                 Text(result)
@@ -604,6 +622,11 @@ struct SetupView: View {
     }
 
     private var actionsDetail: String {
+        if model.actionsOutdated {
+            return model.missingActions.isEmpty
+                ? "Ghostwriter and Text cleanup are set up. Update OSTT to 0.0.41 or later to change their agent here. Choose the apps that use them from the menu bar."
+                : "Update OSTT to 0.0.41 or later to let an AI agent tidy up your words in the apps you choose. Plain dictation works without it."
+        }
         guard model.missingActions.isEmpty else {
             return "An AI agent you already use tidies up your words in the apps you choose (Text cleanup), or also carries out spoken instructions such as \"reply saying I can't make it\" (Ghostwriter)."
         }

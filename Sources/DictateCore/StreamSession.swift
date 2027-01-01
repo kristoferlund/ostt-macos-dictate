@@ -36,6 +36,12 @@ public struct StreamLiveTyper: Sendable {
         self.canLiveType = liveTyping && !hasAction
     }
 
+    /// A stream OSTT refused, as the model turned out not to stream, can be
+    /// transcribed from the recording instead, if none of it has been typed.
+    public func canTranscribeInstead(status: Int32, stderr: String) -> Bool {
+        status != 0 && typed.isEmpty && parseOsttError(stderr).kind == .streamingNotSupported
+    }
+
     /// Computes the untyped suffix of `finalText` after `typed`, without ever
     /// emitting backspaces or duplicating already-typed text.
     public static func remainingSuffix(finalText: String, typed: String) -> String {

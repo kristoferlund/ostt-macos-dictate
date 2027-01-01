@@ -154,6 +154,35 @@ public struct ProcessOutcome: Decodable, Equatable, Sendable {
     public var failed: Bool { status == "failed" }
 }
 
+/// The options this OSTT's `ostt transcribe` has, from its `--help`.
+public struct TranscribeCapabilities: Equatable, Sendable {
+    public let streaming: Bool
+    public let json: Bool
+    /// Keeps the audio for `ostt retry` and `ostt replay`.
+    public let saveRecording: Bool
+
+    public init(help: String = "") {
+        streaming = help.contains("--stream")
+        json = help.contains("--format")
+        saveRecording = help.contains("--save-recording")
+    }
+
+    /// The command that transcribes the file `audio`, or a stream on stdin if `nil`.
+    public func arguments(audio: String?, action: String?, attachment: String?) -> [String] {
+        var arguments = ["transcribe"]
+        if audio == nil {
+            arguments += ["-", "--stream", "--format", "jsonl"]
+        } else if json {
+            arguments += ["--format", "json"]
+        }
+        if saveRecording { arguments.append("--save-recording") }
+        if let action { arguments.append("--process=\(action)") }
+        if let attachment { arguments.append("--attach=\(attachment)") }
+        if let audio { arguments += ["--", audio] }
+        return arguments
+    }
+}
+
 /// Structured output from `ostt transcribe --format json` or the `final` event
 /// of `ostt transcribe - --stream --format jsonl`.
 public struct TranscriptionOutput: Decodable, Equatable, Sendable {

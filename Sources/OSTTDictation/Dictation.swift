@@ -35,6 +35,7 @@ final class Dictation: ObservableObject {
     private var activeTarget: FocusTarget?
     // Enabling automation during a recording must not redirect clipboard text.
     private var startedWithPaste = false
+    private var startedAt: TimeInterval = 0
     private var canPaste: Bool { startedWithPaste && settings.canPaste }
     /// Changes with every dictation, so work for a cancelled one is dropped.
     private var attempt = RecordingAttempt(recording: UUID())
@@ -59,11 +60,15 @@ final class Dictation: ObservableObject {
             .appendingPathComponent("Library/Application Support/OSTT Dictation/Recordings", isDirectory: true)
         do {
             try SavedRecording.preparePrivateDirectory(directory)
-            // Failed recordings are kept a week, then deleted with their screenshots.
-            SavedRecording.prune(in: directory, before: Date().addingTimeInterval(-7 * 24 * 60 * 60))
+            pruneRecordings()
         } catch {
             phase = .failed("Could not open saved recordings: \(error.localizedDescription)")
         }
+    }
+
+    /// Failed recordings are kept a week, then deleted with their screenshots.
+    private func pruneRecordings() {
+        SavedRecording.prune(in: directory, before: Date().addingTimeInterval(-7 * 24 * 60 * 60))
     }
 
     /// Permissions and OSTT are in place, so start() can record.
@@ -103,6 +108,8 @@ final class Dictation: ObservableObject {
         let wantsScreenshot = contextApp?.bundleIdentifier.flatMap { settings.apps[$0]?.screenshot } == true
         let focusTarget = startedWithPaste || wantsScreenshot ? Screenshot.captureFocusTarget() : nil
 
+        // Before this dictation has a folder: one without a manifest goes too.
+        pruneRecordings()
         let recording = SavedRecording()
         let recorder = Recorder()
         let bridge = PCMStreamBridge()
@@ -125,6 +132,7 @@ final class Dictation: ObservableObject {
         self.activeLiveTyper = nil
         attempt = RecordingAttempt(recording: recording.id)
         levels = []
+        startedAt = ProcessInfo.processInfo.systemUptime
         set(.recording)
         if settings.pauseMedia { media.pause() }
         pill.show()
@@ -135,6 +143,16 @@ final class Dictation: ObservableObject {
     }
 
     func stop() {
+        guard phase == .recording else { return }
+        if HoldGesture.isTap(ProcessInfo.processInfo.systemUptime - startedAt) {
+            cancel()
+        } else {
+            endRecording()
+        }
+    }
+
+    /// Ends the recording and delivers it, or says what went wrong.
+    private func endRecording() {
         guard phase == .recording, let recorder else { return }
         let error = recorder.stop()
         media.resume()
@@ -242,7 +260,7 @@ final class Dictation: ObservableObject {
         }
 
         if plan.useStreaming {
-            launchStreamingWorker(plan: plan, target: target, bridge: bridge, attempt: attempt)
+            launchStreamingWorker(plan: plan, capabilities: capabilities, target: target, bridge: bridge, attempt: attempt)
         } else {
             // Batch mode uses the WAV file on stop; drop the PCM buffer immediately.
             bridge.cancel()
@@ -306,13 +324,12 @@ final class Dictation: ObservableObject {
 
     private func launchStreamingWorker(
         plan: Plan,
+        capabilities: TranscribeCapabilities,
         target: FocusTarget?,
         bridge: PCMStreamBridge,
         attempt: RecordingAttempt
     ) {
-        var arguments = ["transcribe", "-", "--stream", "--format", "jsonl"]
-        if let action = plan.action { arguments.append("--process=\(action)") }
-        if let attachment = plan.attachment { arguments.append("--attach=\(attachment.path)") }
+        let arguments = capabilities.arguments(audio: nil, action: plan.action, attachment: plan.attachment?.path)
 
         let canLive = settings.liveTyping && canPaste
         activeLiveTyper = StreamLiveTyper(liveTyping: canLive, hasAction: plan.action != nil)
@@ -344,8 +361,18 @@ final class Dictation: ObservableObject {
                 self?.handleStreamEvent(event, target: target, attempt: attempt)
             }
             let result = await waitTask.value
+            self?.streamEnded(result, attempt: attempt)
             return .completed(result)
         }
+    }
+
+    /// OSTT only ends a stream before the recording if something went wrong.
+    /// Stop then, so nobody keeps talking to a dictation that has failed,
+    /// unless the recording can still be transcribed in one go at the end.
+    private func streamEnded(_ result: CommandResult, attempt: RecordingAttempt) {
+        guard attempt == self.attempt, phase == .recording,
+              activeLiveTyper?.canTranscribeInstead(status: result.status, stderr: result.stderr) != true else { return }
+        endRecording()
     }
 
     private func handleStreamEvent(_ event: StreamEvent, target: FocusTarget?, attempt: RecordingAttempt) {
@@ -408,10 +435,7 @@ final class Dictation: ObservableObject {
                 saveForRetry(plan, session: session, message: "Text actions failed. \(cause)", notify: false)
 
             default:
-                let parsed = parseOsttError(result.stderr, fallback: "Transcription failed.")
-                // If the model/daemon fell out of streaming support before any
-                // text was live-typed, fall back transparently to batch WAV.
-                if typer.typed.isEmpty && parsed.kind == .streamingNotSupported {
+                if typer.canTranscribeInstead(status: result.status, stderr: result.stderr) {
                     await transcribeBatch(plan, target: target, attempt: attempt)
                     return
                 }
@@ -477,11 +501,8 @@ final class Dictation: ObservableObject {
         guard attempt == self.attempt else { return }
 
         let useJson = capabilities.json
-        var arguments = ["transcribe"]
-        if useJson { arguments += ["--format", "json"] }
-        if let action = plan.action { arguments.append("--process=\(action)") }
-        if let attachment = plan.attachment { arguments.append("--attach=\(attachment.path)") }
-        arguments += ["--", recording.audio(in: directory).path]
+        let arguments = capabilities.arguments(audio: recording.audio(in: directory).path, action: plan.action,
+                                               attachment: plan.attachment?.path)
 
         let process: Subprocess
         do {

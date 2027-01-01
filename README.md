@@ -42,7 +42,7 @@ window walks you through the rest. All versions are on the
 ## Requirements
 
 - macOS 15 or later, on Apple Silicon or Intel
-- OSTT 0.0.32 or later, and 0.0.38 or later for streaming dictation; the setup installs or updates OSTT if needed. The app uses your OSTT's models, credentials and configuration
+- OSTT 0.0.32 or later, and 0.0.38 or later for streaming dictation, and 0.0.41 or later to keep dictations for `ostt retry`; the setup installs or updates OSTT if needed. The app uses your OSTT's models, credentials and configuration
 - For context-aware dictation, an agent CLI you are signed in to that reads the prompt from stdin, such as Claude Code, Codex, OpenCode or Gemini CLI. `ostt agent list` shows which agents OSTT detects.
 
 ## Install
@@ -139,7 +139,18 @@ When a local model is selected, the app starts `ostt daemon` if needed, so
 dictation starts at once, and stops the daemon it started when you quit. A
 `launchd` service you installed with `ostt daemon install` keeps running.
 
-A failed transcription keeps the recording in
+OSTT keeps the audio of your dictations, streaming or not, with its own
+recordings (`ostt transcribe --save-recording`, OSTT 0.0.41 or later). The ten
+most recent recordings are kept, readable only by you. Use `ostt retry` or
+`ostt replay` for the latest one, or `ostt retry 2` for the one before. A
+dictation you cancel while recording is not kept.
+
+If streaming fails while you speak, the recording stops at once and a
+notification says so. If the model turns out not to stream, your words are
+transcribed when you stop instead. A dictation shorter than 0.3 seconds is
+taken for an accidental tap and ignored.
+
+A failed transcription also keeps the recording in
 `~/Library/Application Support/OSTT Dictation/Recordings` for a week. If only
 the processing action fails, OSTT copies or pastes your words as heard and the
 notification says why.
@@ -150,9 +161,9 @@ In apps you choose, dictation sends your words to a processing action, and if
 you allow it, a screenshot of the window too. Every other app keeps plain
 transcription. No screenshot is taken unless you turn it on for that app.
 
-The setup offers it, and adds two processing actions to
-`~/.config/ostt/ostt.toml` using the agent and model you pick. Edit their
-prompts there:
+The setup offers it, and adds two processing actions to OSTT using the agent
+and model you pick (`ostt process add`, OSTT 0.0.41 or later). Edit their
+prompts in `~/.config/ostt/ostt.toml`:
 
 - **Ghostwriter** (`ghostwriter`) tidies up your words and carries out spoken
   instructions such as "finish this sentence as a haiku" or "reply saying I
@@ -246,7 +257,7 @@ OSTT itself stays installed, and so do the `ghostwriter` and `clean` actions in
 | `MenuBar.swift`, `Setup.swift` | The menu bar icon and card, and the setup window |
 | `MediaPause.swift` | Pausing and resuming the Now Playing app through the bundled mediaremote-adapter |
 | `Updater.swift` | The check for a newer release |
-| `ContextSetup.swift`, `Screenshot.swift` | Writing the processing actions to `ostt.toml`, and the window screenshot |
+| `ContextSetup.swift`, `Screenshot.swift` | Adding the processing actions to OSTT, and the window screenshot |
 | `Sources/DictateCore` | What can be tested without macOS UI: parsing OSTT's output, the action templates, streaming and focus logic, saved recordings |
 
 ## Build
