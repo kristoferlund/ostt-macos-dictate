@@ -368,3 +368,29 @@ import Testing
         #expect(!NowPlaying.isPlaying("not json"))
     }
 }
+
+@Suite struct TranscribeCapabilitiesTests {
+    /// Without the option, `ostt retry` picks an older recording than the
+    /// dictation on top in `ostt history`.
+    @Test func asksOsttToKeepTheAudioOfEveryDictation() {
+        let current = TranscribeCapabilities(help: "--stream --format <FORMAT> --save-recording")
+        #expect(current.arguments(audio: nil, action: "clean", attachment: "/tmp/a.jpg") == [
+            "transcribe", "-", "--stream", "--format", "jsonl", "--save-recording",
+            "--process=clean", "--attach=/tmp/a.jpg",
+        ])
+        #expect(current.arguments(audio: "/tmp/a.wav", action: nil, attachment: nil) == [
+            "transcribe", "--format", "json", "--save-recording", "--", "/tmp/a.wav",
+        ])
+    }
+
+    /// An older OSTT refuses options it does not know.
+    @Test func olderOsttGetsOnlyOptionsItHas() {
+        let streaming = TranscribeCapabilities(help: "--stream --format <FORMAT>")
+        #expect(streaming.arguments(audio: nil, action: nil, attachment: nil) == [
+            "transcribe", "-", "--stream", "--format", "jsonl",
+        ])
+        #expect(TranscribeCapabilities().arguments(audio: "/tmp/a.wav", action: nil, attachment: nil) == [
+            "transcribe", "--", "/tmp/a.wav",
+        ])
+    }
+}

@@ -191,6 +191,7 @@ final class StreamingSubprocess: @unchecked Sendable {
     private let stateLock = NSLock()
     private var terminated = false
     private var reaped = false
+    private var audioEnded = false
     private let stdinLock = NSLock()
     private var stdinFD: Int32
     private let stdoutFD: Int32
@@ -314,6 +315,9 @@ final class StreamingSubprocess: @unchecked Sendable {
 
     /// Signals EOF on stdin so `ostt transcribe - --stream` finalizes the transcript.
     func closeStdin() {
+        stateLock.lock()
+        audioEnded = true
+        stateLock.unlock()
         stdinLock.lock()
         let fd = stdinFD
         stdinFD = -1
@@ -357,10 +361,15 @@ final class StreamingSubprocess: @unchecked Sendable {
         stateLock.lock()
         terminated = true
         let alive = !reaped
+        let recording = !audioEnded
         stateLock.unlock()
         // ostt takes the first signal as the end of the audio and still
-        // transcribes, saves and processes it; a second one aborts.
-        if alive {
+        // transcribes, saves and processes it; a second one aborts. Two sent
+        // together can arrive as one, and a recording cancelled halfway must
+        // not be kept. Later, ostt has to stop a processing action's agent.
+        if alive && recording {
+            kill(-pid, SIGKILL)
+        } else if alive {
             kill(-pid, SIGTERM)
             kill(-pid, SIGTERM)
         }

@@ -10,7 +10,7 @@ final class OsttClient {
     private(set) var executable: String?
     private var loginPathTask: Task<String, Never>?
     /// What `transcribe --help` showed, for this executable as last modified.
-    private var capabilities: (executable: String, modified: Date, streaming: Bool, json: Bool)?
+    private var capabilities: (executable: String, modified: Date, found: TranscribeCapabilities)?
 
     // Serialized, coalesced daemon sync state (never cancels an in-flight start).
     private var daemonStartedByApp = false
@@ -75,24 +75,23 @@ final class OsttClient {
         throw Failure(osttNotificationMessage(jsonResult.stderr, fallback: "Could not read the transcription model."))
     }
 
-    /// Probes `ostt transcribe --help` once per executable to detect `--stream`
-    /// and `--format` support while remaining compatible with OSTT 0.0.35.
-    /// Transient probe failures are not cached.
-    func transcribeCapabilities() async -> (streaming: Bool, json: Bool) {
-        guard let executable else { return (false, false) }
+    /// Probes `ostt transcribe --help` once per executable to detect its options
+    /// while remaining compatible with OSTT 0.0.35. Transient probe failures are
+    /// not cached.
+    func transcribeCapabilities() async -> TranscribeCapabilities {
+        guard let executable else { return TranscribeCapabilities() }
         // Homebrew and the installer can replace the CLI while the menu-bar
         // app is running. Re-probe when that happens, even at the same path.
         let binary = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
         let modified = try? binary.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         if let cached = capabilities, cached.executable == executable, cached.modified == modified {
-            return (cached.streaming, cached.json)
+            return cached.found
         }
         let help = await run(["transcribe", "--help"], timeout: 3)
-        guard help.status == 0 else { return (false, false) }
-        let supportsStream = help.stdout.contains("--stream")
-        let supportsJson = help.stdout.contains("--format")
-        if let modified { capabilities = (executable, modified, supportsStream, supportsJson) }
-        return (supportsStream, supportsJson)
+        guard help.status == 0 else { return TranscribeCapabilities() }
+        let found = TranscribeCapabilities(help: help.stdout)
+        if let modified { capabilities = (executable, modified, found) }
+        return found
     }
 
     func actions() async throws -> [ProcessAction] {

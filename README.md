@@ -42,7 +42,7 @@ window walks you through the rest. All versions are on the
 ## Requirements
 
 - macOS 15 or later, on Apple Silicon or Intel
-- OSTT 0.0.32 or later, and 0.0.38 or later for streaming dictation; the setup installs or updates OSTT if needed. The app uses your OSTT's models, credentials and configuration
+- OSTT 0.0.32 or later, and 0.0.38 or later for streaming dictation, and 0.0.41 or later to keep dictations for `ostt retry`; the setup installs or updates OSTT if needed. The app uses your OSTT's models, credentials and configuration
 - For context-aware dictation, an agent CLI you are signed in to that reads the prompt from stdin, such as Claude Code, Codex, OpenCode or Gemini CLI. `ostt agent list` shows which agents OSTT detects.
 
 ## Install
@@ -139,7 +139,13 @@ When a local model is selected, the app starts `ostt daemon` if needed, so
 dictation starts at once, and stops the daemon it started when you quit. A
 `launchd` service you installed with `ostt daemon install` keeps running.
 
-A failed transcription keeps the recording in
+OSTT keeps the audio of your dictations, streaming or not, with its own
+recordings (`ostt transcribe --save-recording`, OSTT 0.0.41 or later). The ten
+most recent recordings are kept, readable only by you. Use `ostt retry` or
+`ostt replay` for the latest one, or `ostt retry 2` for the one before. A
+dictation you cancel while recording is not kept.
+
+A failed transcription also keeps the recording in
 `~/Library/Application Support/OSTT Dictation/Recordings` for a week. If only
 the processing action fails, OSTT copies or pastes your words as heard and the
 notification says why.

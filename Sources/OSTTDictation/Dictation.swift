@@ -242,7 +242,7 @@ final class Dictation: ObservableObject {
         }
 
         if plan.useStreaming {
-            launchStreamingWorker(plan: plan, target: target, bridge: bridge, attempt: attempt)
+            launchStreamingWorker(plan: plan, capabilities: capabilities, target: target, bridge: bridge, attempt: attempt)
         } else {
             // Batch mode uses the WAV file on stop; drop the PCM buffer immediately.
             bridge.cancel()
@@ -306,13 +306,12 @@ final class Dictation: ObservableObject {
 
     private func launchStreamingWorker(
         plan: Plan,
+        capabilities: TranscribeCapabilities,
         target: FocusTarget?,
         bridge: PCMStreamBridge,
         attempt: RecordingAttempt
     ) {
-        var arguments = ["transcribe", "-", "--stream", "--format", "jsonl"]
-        if let action = plan.action { arguments.append("--process=\(action)") }
-        if let attachment = plan.attachment { arguments.append("--attach=\(attachment.path)") }
+        let arguments = capabilities.arguments(audio: nil, action: plan.action, attachment: plan.attachment?.path)
 
         let canLive = settings.liveTyping && canPaste
         activeLiveTyper = StreamLiveTyper(liveTyping: canLive, hasAction: plan.action != nil)
@@ -477,11 +476,8 @@ final class Dictation: ObservableObject {
         guard attempt == self.attempt else { return }
 
         let useJson = capabilities.json
-        var arguments = ["transcribe"]
-        if useJson { arguments += ["--format", "json"] }
-        if let action = plan.action { arguments.append("--process=\(action)") }
-        if let attachment = plan.attachment { arguments.append("--attach=\(attachment.path)") }
-        arguments += ["--", recording.audio(in: directory).path]
+        let arguments = capabilities.arguments(audio: recording.audio(in: directory).path, action: plan.action,
+                                               attachment: plan.attachment?.path)
 
         let process: Subprocess
         do {
